@@ -2,9 +2,10 @@ use eframe::egui::{self, RichText};
 
 use crate::api::auth::SessionStatus;
 use crate::app::{App, Screen};
-use crate::config::DnsMode;
+use crate::config::{CacheRetention, DnsMode};
 use crate::i18n::{self, Language, t};
 use crate::ui::theme;
+use crate::ui::widgets;
 
 impl App {
     pub(crate) fn view_settings(&mut self, ui: &mut egui::Ui) {
@@ -164,6 +165,31 @@ impl App {
                 .color(theme::MUTED)
                 .small(),
             );
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t(
+                    "Auto-delete cached audio older than:",
+                    "Автоудаление кэша старше:",
+                ))
+                .color(theme::MUTED)
+                .size(12.5),
+            );
+            let changed = widgets::segmented(
+                ui,
+                &mut self.settings.playback.cache_retention,
+                &[
+                    (CacheRetention::Never, t("never", "никогда")),
+                    (CacheRetention::Daily, t("day", "день")),
+                    (CacheRetention::Weekly, t("week", "неделю")),
+                    (CacheRetention::Monthly, t("month", "месяц")),
+                ],
+            );
+            if changed {
+                self.save_settings();
+                self.purge_old_cache();
+            }
         });
         if ui
             .checkbox(

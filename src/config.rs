@@ -72,9 +72,33 @@ pub enum DnsMode {
 pub struct PlaybackSettings {
     pub volume: f32,
     pub cache_mb: u64,
+    pub cache_retention: CacheRetention,
     pub start_after_segments: usize,
     pub resume_enabled: bool,
     pub resume: Option<ResumeState>,
+}
+
+/// How long downloaded audio stays in the cache before the app deletes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheRetention {
+    #[default]
+    Never,
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+impl CacheRetention {
+    pub fn max_age(self) -> Option<std::time::Duration> {
+        let days = match self {
+            Self::Never => return None,
+            Self::Daily => 1,
+            Self::Weekly => 7,
+            Self::Monthly => 30,
+        };
+        Some(std::time::Duration::from_secs(days * 24 * 3600))
+    }
 }
 
 impl Default for PlaybackSettings {
@@ -82,6 +106,7 @@ impl Default for PlaybackSettings {
         Self {
             volume: 0.8,
             cache_mb: 1024,
+            cache_retention: CacheRetention::Never,
             start_after_segments: 2,
             resume_enabled: true,
             resume: None,

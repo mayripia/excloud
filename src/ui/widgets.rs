@@ -184,6 +184,9 @@ fn track_row_inner(
                 .unwrap_or(PlayState::Buffering)
         })
     });
+    let frozen = app
+        .eq_freeze
+        .and_then(|(id, levels)| (id == track.id).then_some(levels));
     let mut artist_click = false;
     let mut like_click = false;
     let mut add_click = false;
@@ -229,41 +232,70 @@ fn track_row_inner(
             artist_click = track.user_id != 0 && label.clicked();
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(12.0);
-            ui.label(
-                RichText::new(fmt_duration(track.duration_ms))
-                    .color(theme::MUTED)
-                    .small(),
+            // Fixed-width duration column; with the reserved equalizer and
+            // action slots below, the metadata column never moves between
+            // rows — whether hovered, liked or playing.
+            let (dur_rect, _) =
+                ui.allocate_exact_size(egui::vec2(44.0, 26.0), egui::Sense::hover());
+            ui.painter().text(
+                dur_rect.right_center(),
+                egui::Align2::RIGHT_CENTER,
+                fmt_duration(track.duration_ms),
+                egui::FontId::proportional(11.0),
+                theme::MUTED,
             );
             if !track.playable {
                 ui.label(RichText::new(t("unavailable", "недоступен")).color(theme::ERROR).small());
             }
+            let (eq_rect, _) =
+                ui.allocate_exact_size(egui::vec2(17.0, 26.0), egui::Sense::hover());
             if let Some(state) = current {
-                ui.add_space(4.0);
-                playing_bars(ui, state);
+                let (levels, color) = if state == PlayState::Paused {
+                    ([6.6, 8.2, 7.3], theme::MUTED)
+                } else {
+                    (eq_levels(ui.input(|input| input.time) as f32), theme::ACCENT)
+                };
+                paint_bars(ui, eq_rect, levels, color);
+            } else if let Some(levels) = frozen {
+                paint_bars(ui, eq_rect, levels, theme::ACCENT);
             }
+            let heart = mini_slot(
+                ui,
+                (hovered || liked)
+                    .then_some(if liked { Icon::HeartFilled } else { Icon::Heart }),
+                if liked { theme::ACCENT } else { theme::MUTED },
+            );
             if hovered || liked {
-                let heart = mini_action(
-                    ui,
-                    if liked { Icon::HeartFilled } else { Icon::Heart },
-                    if liked { theme::ACCENT } else { theme::MUTED },
-                );
                 like_click = heart.clicked();
             }
+            let plus = mini_slot(ui, hovered.then_some(Icon::Plus), theme::MUTED);
             if hovered {
-                let plus = mini_action(ui, Icon::Plus, theme::MUTED);
                 add_click = plus.clicked();
                 anchor = plus.rect.left_bottom();
-                if playlist_id.is_some() {
-                    remove_click = mini_action(ui, Icon::Trash, theme::MUTED)
-                        .on_hover_text(t("Remove track from playlist", "Убрать трек из плейлиста"))
+            }
+            if playlist_id.is_some() {
+                let trash = mini_slot(ui, hovered.then_some(Icon::Trash), theme::MUTED);
+                if hovered {
+                    remove_click = trash
+                        .on_hover_text(t(
+                            "Remove track from playlist",
+                            "Убрать трек из плейлиста",
+                        ))
                         .clicked();
                 }
             }
-            if let Some((short, full)) = track_meta(track) {
+            let meta = track_meta_items(track);
+            if !meta.is_empty() {
                 ui.add_space(4.0);
-                ui.label(RichText::new(short).color(theme::MUTED).size(11.5))
-                    .on_hover_text(full);
+                for (i, (short, full)) in meta.iter().enumerate().rev() {
+                    let response = ui.label(RichText::new(short).color(theme::MUTED).size(11.5));
+                    bare_tooltip(&response, full.clone());
+                    if i > 0 {
+                        ui.label(RichText::new("•").color(theme::MUTED).size(11.5));
+                    }
+                }
             }
         });
     });
@@ -289,26 +321,25 @@ fn track_row_inner(
     row_divider(ui, rect);
 }
 
-/// A tiny three-bar equalizer marking the track that is currently loaded:
-/// animated while playing, frozen and muted while paused.
-fn playing_bars(ui: &mut egui::Ui, state: PlayState) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(15.0, 14.0), egui::Sense::hover());
-    let paused = state == PlayState::Paused;
-    let color = if paused { theme::MUTED } else { theme::ACCENT };
-    let time = ui.input(|input| input.time) as f32;
+/// Bar heights of the equalizer at a given time; also stored when playback is
+/// stopped so the indicator can stay frozen at that exact frame.
+pub(crate) fn eq_levels(time: f32) -> [f32; 3] {
+    let mut levels = [0.0; 3];
+    for (i, level) in levels.iter_mut().enumerate() {
+        let wave = 0.5 + 0.5 * (time * 2.8 + i as f32 * 1.9).sin();
+        *level = 3.5 + 10.5 * wave * [0.65, 1.0, 0.8][i];
+    }
+    levels
+}
+
+fn paint_bars(ui: &egui::Ui, rect: egui::Rect, levels: [f32; 3], color: egui::Color32) {
     let painter = ui.painter();
-    for i in 0..3 {
-        let wave = if paused {
-            0.45
-        } else {
-            0.5 + 0.5 * (time * 2.8 + i as f32 * 1.9).sin()
-        };
-        let h = 3.5 + 10.5 * wave * [0.65, 1.0, 0.8][i];
-        let x = rect.left() + i as f32 * 4.9;
+    for (i, level) in levels.iter().enumerate() {
+        let x = rect.left() + 1.0 + i as f32 * 5.0;
         painter.rect_filled(
             egui::Rect::from_min_max(
-                egui::pos2(x, rect.center().y - h / 2.0),
-                egui::pos2(x + 3.0, rect.center().y + h / 2.0),
+                egui::pos2(x, rect.center().y - level / 2.0),
+                egui::pos2(x + 3.0, rect.center().y + level / 2.0),
             ),
             CornerRadius::same(1),
             color,
@@ -316,29 +347,70 @@ fn playing_bars(ui: &mut egui::Ui, state: PlayState) {
     }
 }
 
-/// Plays, likes and release date in a compact muted line; the tooltip spells
-/// the numbers out in full.
-fn track_meta(track: &TrackRef) -> Option<(String, String)> {
+/// Fixed-width slot for a row action; the slot is always reserved so other
+/// columns never shift, and it is only painted and clickable when `icon` is set.
+fn mini_slot(ui: &mut egui::Ui, icon: Option<Icon>, color: egui::Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::splat(26.0),
+        if icon.is_some() {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let Some(icon) = icon else {
+        return response;
+    };
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    if t > 0.0 {
+        ui.painter().circle_filled(
+            rect.center(),
+            13.0 * (0.75 + 0.25 * t),
+            theme::ACCENT.gamma_multiply(0.12 * t),
+        );
+    }
+    let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(13.0));
+    icons::paint(ui, icon_rect, icon, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Tooltip drawn as plain text without the popup background.
+fn bare_tooltip(response: &egui::Response, text: String) {
+    let mut tooltip = egui::Tooltip::for_enabled(response);
+    tooltip.popup = tooltip.popup.style(|style: &mut egui::Style| {
+        style.visuals.window_fill = egui::Color32::TRANSPARENT;
+        style.visuals.panel_fill = egui::Color32::TRANSPARENT;
+        style.visuals.window_stroke = egui::Stroke::NONE;
+        style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
+    });
+    tooltip.gap(2.0).show(|ui| {
+        ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
+    });
+}
+
+/// Plays, likes and release date as separate compact items; each gets its own
+/// background-free tooltip spelling the value out.
+fn track_meta_items(track: &TrackRef) -> Vec<(String, String)> {
     let date = track.released.as_deref().and_then(release_label);
-    let mut short = Vec::new();
-    let mut full = Vec::new();
+    let mut items = Vec::new();
     if let Some(plays) = track.plays {
-        short.push(compact_count(plays));
-        full.push(crate::trf!("{} plays", "{} прослушиваний", plays));
+        items.push((
+            compact_count(plays),
+            crate::trf!("{} plays", "{} прослушиваний", plays),
+        ));
     }
     if let Some(likes) = track.likes {
-        short.push(compact_count(likes));
-        full.push(crate::trf!("{} likes", "{} лайков", likes));
+        items.push((
+            compact_count(likes),
+            crate::trf!("{} likes", "{} лайков", likes),
+        ));
     }
     if let Some(date) = date {
-        short.push(date.clone());
-        full.push(crate::trf!("released {}", "релиз {}", date));
+        items.push((date.clone(), crate::trf!("released {}", "релиз {}", date)));
     }
-    if short.is_empty() {
-        None
-    } else {
-        Some((short.join(" · "), full.join(" · ")))
-    }
+    items
 }
 
 fn compact_count(n: u64) -> String {
@@ -783,16 +855,27 @@ mod tests {
     }
 
     #[test]
-    fn track_meta_skips_missing_fields() {
+    fn track_meta_items_skip_missing_fields() {
         let track = TrackRef {
             plays: Some(1234),
             likes: None,
             released: None,
             ..Default::default()
         };
-        let (short, full) = track_meta(&track).unwrap();
-        assert_eq!(short, "1.2K");
-        assert!(full.contains("1234"));
-        assert!(track_meta(&TrackRef::default()).is_none());
+        let items = track_meta_items(&track);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].0, "1.2K");
+        assert!(items[0].1.contains("1234"));
+        assert!(track_meta_items(&TrackRef::default()).is_empty());
+    }
+
+    #[test]
+    fn eq_levels_stay_inside_the_slot() {
+        for step in 0..200 {
+            let levels = eq_levels(step as f32 * 0.05);
+            for level in levels {
+                assert!((3.4..=14.0).contains(&level), "{level}");
+            }
+        }
     }
 }

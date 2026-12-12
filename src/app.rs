@@ -500,6 +500,9 @@ pub struct App {
     pub(crate) queue: Queue,
     pub(crate) engine: Option<Engine>,
     pub(crate) playing: Option<NowPlaying>,
+    /// Bar heights of the equalizer at the moment playback was stopped, so the
+    /// row keeps showing a frozen indicator instead of losing it.
+    pub(crate) eq_freeze: Option<(u64, [f32; 3])>,
     pub(crate) seek_drag: Option<f32>,
     pub(crate) handled_end: u64,
     pub(crate) handled_error: u64,
@@ -601,6 +604,7 @@ impl App {
             queue: Queue::new(),
             engine,
             playing: None,
+            eq_freeze: None,
             seek_drag: None,
             handled_end: 0,
             handled_error: 0,
@@ -639,7 +643,45 @@ impl App {
         if app.session.is_logged_in() {
             app.spawn_fetch_me();
         }
+        app.purge_old_cache();
         app
+    }
+
+    /// Deletes cached audio older than the retention window. Runs at startup
+    /// and whenever the setting changes; the walk stays off the UI thread.
+    pub(crate) fn purge_old_cache(&self) {
+        let Some(max_age) = self.settings.playback.cache_retention.max_age() else {
+            return;
+        };
+        let dir = self.paths.cache_dir.join("audio");
+        self.rt.spawn_blocking(move || {
+            let Some(cutoff) = std::time::SystemTime::now().checked_sub(max_age) else {
+                return;
+            };
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                return;
+            };
+            let mut removed = 0u32;
+            let mut freed = 0u64;
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() {
+                    continue;
+                }
+                let Ok(modified) = meta.modified() else {
+                    continue;
+                };
+                if modified < cutoff && std::fs::remove_file(entry.path()).is_ok() {
+                    removed += 1;
+                    freed += meta.len();
+                }
+            }
+            if removed > 0 {
+                tracing::info!("cache retention removed {removed} files ({freed} bytes)");
+            }
+        });
     }
 
     pub(crate) fn spawn_fetch_me(&self) {
@@ -2890,6 +2932,7 @@ impl App {
 
     fn play_track(&mut self, track: TrackRef, start_ms: u64) {
         self.seek_drag = None;
+        self.eq_freeze = None;
         self.resume_pos = start_ms;
         self.settings.playback.resume = Some(crate::config::ResumeState {
             track: track.clone(),
@@ -2983,6 +3026,10 @@ impl App {
     }
 
     pub(crate) fn stop_playback(&mut self) {
+        if let Some(np) = &self.playing {
+            let now = self.ctx.input(|input| input.time) as f32;
+            self.eq_freeze = Some((np.track.id, crate::ui::widgets::eq_levels(now)));
+        }
         if let Some(engine) = &self.engine {
             engine.stop();
         }
