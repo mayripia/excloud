@@ -140,6 +140,20 @@ pub fn terminate_now() -> bool {
     unsafe { TerminateProcess(GetCurrentProcess(), 0).is_ok() }
 }
 
+/// Wakes the winit event loop from another thread. Posting WM_PAINT makes
+/// winit emit a RedrawRequested event, so the app processes queued hotkey
+/// actions even when the window sits in the background.
+pub fn wake_window() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_PAINT};
+    unsafe {
+        let Ok(hwnd) = FindWindowW(None, w!("ex/cloud")) else {
+            return;
+        };
+        let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+    }
+}
+
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_VALUE: &str = "ex-cloud";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

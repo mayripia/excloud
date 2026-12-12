@@ -107,6 +107,7 @@ impl FnState {
             tracing::debug!("fn hotkey {action:?}");
             let _ = self.tx.send(action);
             self.ctx.request_repaint();
+            crate::win::native::wake_window();
         }
     }
 
@@ -130,6 +131,7 @@ impl FnState {
         tracing::debug!("media key {action:?}");
         let _ = self.tx.send(action);
         self.ctx.request_repaint();
+        crate::win::native::wake_window();
         Some(action)
     }
 }
@@ -189,6 +191,7 @@ pub fn start(
                         tracing::debug!("global hotkey {action:?}");
                         let _ = tx.send(action);
                         ctx.request_repaint();
+                        crate::win::native::wake_window();
                     }
                 }
             }
