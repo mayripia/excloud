@@ -131,6 +131,11 @@ impl Session {
         let Some(tokens) = snapshot else {
             return Err(ApiError::AuthRequired);
         };
+        // Without a refresh token there is nothing to rotate: keep using the
+        // access token until SoundCloud rejects it.
+        if tokens.refresh.trim().is_empty() {
+            return Ok(());
+        }
         if tokens.expires_at > crate::config::unix_now() + 180 {
             return Ok(());
         }

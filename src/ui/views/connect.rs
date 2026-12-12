@@ -1,9 +1,15 @@
 use eframe::egui::{self, RichText};
 
-use crate::api::cookies::ImportedCookies;
+use crate::api::cookies::{self, ImportedCookies};
 use crate::app::App;
 use crate::i18n::t;
 use crate::ui::theme;
+
+#[derive(Clone, Copy)]
+enum TokenField {
+    Access,
+    Refresh,
+}
 
 impl App {
     pub(crate) fn view_connect(&mut self, ui: &mut egui::Ui) {
@@ -35,21 +41,26 @@ impl App {
                     ui.add_space(10.0);
                     ui.label(t(
                         "2. F12 → Application tab → Cookies → https://soundcloud.com. \
-                         Copy the oauth_token and oauth_refresh_token values.",
+                         Copy anything: the whole list, a single row, or just the values.",
                         "2. F12 → вкладка Application (Хранилище) → Cookies → https://soundcloud.com. \
-                         Скопируйте значения oauth_token и oauth_refresh_token.",
+                         Копируйте что угодно: весь список, одну строку или просто значения.",
                     ));
 
                     ui.add_space(10.0);
                     ui.label(t(
-                        "3. Paste both cookie values below — the tokens are detected automatically.",
-                        "3. Вставьте обе строки cookies в поле ниже — токены определятся автоматически.",
+                        "3. Paste it below — cookies, the DevTools JSON export or plain tokens. \
+                         Both tokens are detected automatically, in any field.",
+                        "3. Вставьте ниже — cookies, JSON-экспорт из DevTools или просто токены. \
+                         Оба токена определятся автоматически в любом поле.",
                     ));
                     let paste = ui.add(
                         egui::TextEdit::multiline(&mut self.login.paste)
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
-                            .hint_text("oauth_token=...; oauth_refresh_token=..."),
+                            .hint_text(t(
+                                "{\"name\":\"oauth_token\",\"value\":\"2-...\"} or oauth_token=...; oauth_refresh_token=...",
+                                "{\"name\":\"oauth_token\",\"value\":\"2-...\"} или oauth_token=...; oauth_refresh_token=...",
+                            )),
                     );
                     if paste.changed() {
                         let parsed = ImportedCookies::parse(&self.login.paste);
@@ -63,17 +74,30 @@ impl App {
 
                     ui.add_space(8.0);
                     ui.label("oauth_token");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.login.access)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("eyJ..."),
+                    token_row(
+                        ui,
+                        &mut self.login.access,
+                        &mut self.login.refresh,
+                        TokenField::Access,
+                        "2-... / eyJ...",
                     );
-                    ui.add_space(4.0);
-                    ui.label("oauth_refresh_token");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.login.refresh)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("refresh token"),
+
+                    ui.add_space(6.0);
+                    ui.label(t("oauth_refresh_token", "oauth_refresh_token"));
+                    token_row(
+                        ui,
+                        &mut self.login.refresh,
+                        &mut self.login.access,
+                        TokenField::Refresh,
+                        "2-...",
+                    );
+                    ui.label(
+                        RichText::new(t(
+                            "Optional — if your browser has no refresh token, sign-in still works until oauth_token expires.",
+                            "Необязательно — если refresh-токена в браузере нет, вход проработает до истечения oauth_token.",
+                        ))
+                        .color(theme::MUTED)
+                        .small(),
                     );
 
                     if let Some(err) = &self.login.error {
@@ -83,9 +107,11 @@ impl App {
 
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
+                        let access_ok = cookies::plausible(&self.login.access);
+                        let refresh = self.login.refresh.trim();
                         let can_connect = !self.login.busy
-                            && !self.login.access.trim().is_empty()
-                            && !self.login.refresh.trim().is_empty();
+                            && access_ok
+                            && (refresh.is_empty() || cookies::plausible(refresh));
                         if ui
                             .add_enabled(can_connect, egui::Button::new(t("Connect", "Подключиться")))
                             .clicked()
@@ -113,6 +139,74 @@ impl App {
             });
         });
     }
+}
+
+fn token_row(
+    ui: &mut egui::Ui,
+    value: &mut String,
+    other: &mut String,
+    field: TokenField,
+    hint: &str,
+) {
+    ui.horizontal(|ui| {
+        let width = (ui.available_width() - 26.0).max(120.0);
+        let resp = ui.add(
+            egui::TextEdit::singleline(value)
+                .desired_width(width)
+                .hint_text(hint),
+        );
+        if resp.changed() {
+            absorb_tokens(value, other, field);
+        }
+        valid_mark(ui, cookies::plausible(value));
+    });
+}
+
+/// A pasted JSON blob, cookie string or dump carries the key names. Then the
+/// edited field is replaced by its clean value and the other field is filled.
+fn absorb_tokens(value: &mut String, other: &mut String, field: TokenField) {
+    let text = value.clone();
+    let structured = text.contains("oauth_token")
+        || text.contains("oauth_refresh_token")
+        || text.contains(';')
+        || text.contains('{')
+        || text.contains('[');
+    if !structured {
+        return;
+    }
+    let parsed = ImportedCookies::parse(&text);
+    match field {
+        TokenField::Access => {
+            *value = parsed.access_token.unwrap_or_default();
+            if let Some(token) = parsed.refresh_token {
+                *other = token;
+            }
+        }
+        TokenField::Refresh => {
+            *value = parsed.refresh_token.unwrap_or_default();
+            if let Some(token) = parsed.access_token {
+                *other = token;
+            }
+        }
+    }
+}
+
+fn valid_mark(ui: &mut egui::Ui, ok: bool) {
+    let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0), egui::Sense::hover());
+    if !ok {
+        return;
+    }
+    let center = rect.center();
+    let painter = ui.painter();
+    painter.circle_filled(center, 7.5, theme::SUCCESS);
+    painter.add(egui::Shape::line(
+        vec![
+            center + egui::vec2(-3.6, 0.2),
+            center + egui::vec2(-1.0, 2.8),
+            center + egui::vec2(4.0, -3.0),
+        ],
+        egui::Stroke::new(1.7, egui::Color32::WHITE),
+    ));
 }
 
 pub(crate) fn open_browser(url: &str) {

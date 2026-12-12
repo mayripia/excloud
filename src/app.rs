@@ -656,8 +656,8 @@ impl App {
     pub(crate) fn start_login(&mut self) {
         let access = self.login.access.trim().to_string();
         let refresh = self.login.refresh.trim().to_string();
-        if access.is_empty() || refresh.is_empty() {
-            self.login.error = Some(t("Both tokens are required: oauth_token and oauth_refresh_token.", "Нужны оба токена: oauth_token и oauth_refresh_token.").into());
+        if access.is_empty() {
+            self.login.error = Some(t("Enter oauth_token — or paste the cookies/JSON into the field above.", "Введите oauth_token — или вставьте cookies/JSON в поле выше.").into());
             return;
         }
         self.login.busy = true;
