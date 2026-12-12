@@ -46,12 +46,12 @@ function New-Card([int]$size, [single]$margin = 0.0) {
     $g.Clear([System.Drawing.Color]::Transparent)
 
     # At taskbar sizes the standard 9% margin leaves the plate visibly smaller
-    # than neighbouring app icons, so those entries (24/32/16) fill more of the
-    # canvas. Explorer-desktop sizes keep the airy reference margin.
+    # than neighbouring app icons, so those entries (24/32/16) sit almost
+    # edge-to-edge. Explorer-desktop sizes keep the airy reference margin.
     $marginFactor = if ($margin -gt 0) {
         $margin
     } elseif ($size -le 32) {
-        0.045
+        0.015
     } else {
         0.09
     }
@@ -153,10 +153,10 @@ foreach ($size in 1024, 256, 32) {
     Write-Output "wrote $out"
 }
 
-# Window/taskbar icon: a tighter 4.5% margin so Windows' scaled-down taskbar
-# rendering matches the visual size of neighbouring apps. The desktop shortcut
-# keeps using the airy 9% plate above.
-$bmp = New-Card 256 ([single]0.045)
+# Window/taskbar icon: near edge-to-edge so the taskbar plate matches the
+# visual size of neighbouring apps. The desktop shortcut keeps using the airy
+# 9% plate above.
+$bmp = New-Card 256 ([single]0.015)
 $out = Join-Path $assets 'icon-taskbar.png'
 $bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()

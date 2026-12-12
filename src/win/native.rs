@@ -140,6 +140,64 @@ pub fn terminate_now() -> bool {
     unsafe { TerminateProcess(GetCurrentProcess(), 0).is_ok() }
 }
 
+/// winit hands the window one bitmap for both the big and small icon and lets
+/// Windows scale it down, which left the taskbar icon soft and smaller-looking
+/// than its neighbours. Loading the matching sizes straight from the embedded
+/// ICO keeps the 16/24/32 px renditions crisp.
+pub fn set_window_icons() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW,
+        SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
+    };
+    let Some(hwnd) = app_window() else {
+        return;
+    };
+    let file = std::env::temp_dir().join(format!("excloud-icon-{}.ico", std::process::id()));
+    if std::fs::write(&file, include_bytes!("../../assets/icon.ico")).is_err() {
+        return;
+    }
+    let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+    unsafe {
+        let small_w = GetSystemMetrics(SM_CXSMICON);
+        let small_h = GetSystemMetrics(SM_CYSMICON);
+        let big_w = GetSystemMetrics(SM_CXICON);
+        let big_h = GetSystemMetrics(SM_CYICON);
+        if let Ok(icon) = LoadImageW(
+            None,
+            PCWSTR(wide.as_ptr()),
+            IMAGE_ICON,
+            small_w,
+            small_h,
+            LR_LOADFROMFILE,
+        ) {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
+        if let Ok(icon) = LoadImageW(
+            None,
+            PCWSTR(wide.as_ptr()),
+            IMAGE_ICON,
+            big_w,
+            big_h,
+            LR_LOADFROMFILE,
+        ) {
+            SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Wakes the winit event loop from another thread. Posting WM_PAINT makes
 /// winit emit a RedrawRequested event, so the app processes queued hotkey
 /// actions even when the window sits in the background.
