@@ -23,6 +23,7 @@ pub enum Action {
 #[derive(Clone, Copy)]
 struct Binding {
     vk: u32,
+    scan: u32,
     ctrl: bool,
     alt: bool,
     shift: bool,
@@ -33,6 +34,7 @@ impl From<&HotkeyBinding> for Binding {
     fn from(binding: &HotkeyBinding) -> Self {
         Self {
             vk: binding.vk,
+            scan: binding.scan,
             ctrl: binding.ctrl,
             alt: binding.alt,
             shift: binding.shift,
@@ -70,32 +72,58 @@ struct FnState {
     ctx: eframe::egui::Context,
     stop_vk: u32,
     next_vk: u32,
+    stop_scan: u32,
+    next_scan: u32,
     fn_down: bool,
     held: [bool; 256],
+    last_fire: [Option<std::time::Instant>; 256],
     media_held: [bool; 4],
+    media_last: [Option<std::time::Instant>; 4],
     master: bool,
 }
 
+/// Keyboards report Fn combos in two different ways: as a pseudo-key (0xFF)
+/// followed by the real letter, or as one 0xFF event carrying the letter's
+/// scan code. Both need support. A time-based re-trigger keeps a lost key-up
+/// from latching a key forever — which looked like hotkeys dying until the
+/// window was refocused.
+const RETRIGGER: std::time::Duration = std::time::Duration::from_millis(400);
+
+fn retrigger_ready(last: Option<std::time::Instant>) -> bool {
+    last.is_none_or(|at| at.elapsed() >= RETRIGGER)
+}
+
 impl FnState {
+    fn emit(&mut self, action: Action) {
+        let _ = self.tx.send(action);
+        self.ctx.request_repaint();
+        crate::win::native::wake_window();
+    }
+
     fn feed(&mut self, vk: u32, scan: u32, down: bool) {
-        if vk == 0xFF {
+        if vk == 0xFF || scan == 0x63 || scan == 0x64 {
             self.fn_down = down;
-        }
-        if scan == 0x63 || scan == 0x64 {
-            self.fn_down = down;
+            if down && vk == 0xFF {
+                self.fire_scan(scan);
+            }
             return;
         }
         if vk >= 256 {
             return;
         }
+        let slot = vk as usize;
         if !down {
-            self.held[vk as usize] = false;
+            self.held[slot] = false;
             return;
         }
-        if self.held[vk as usize] || !self.fn_down {
+        if !self.fn_down {
             return;
         }
-        self.held[vk as usize] = true;
+        if self.held[slot] && !retrigger_ready(self.last_fire[slot]) {
+            return;
+        }
+        self.held[slot] = true;
+        self.last_fire[slot] = Some(std::time::Instant::now());
         let action = if vk == self.stop_vk {
             Some(Action::Stop)
         } else if vk == self.next_vk {
@@ -105,10 +133,32 @@ impl FnState {
         };
         if let Some(action) = action {
             tracing::debug!("fn hotkey {action:?}");
-            let _ = self.tx.send(action);
-            self.ctx.request_repaint();
-            crate::win::native::wake_window();
+            self.emit(action);
         }
+    }
+
+    /// Handles a combined 0xFF event that already carries the letter scan.
+    fn fire_scan(&mut self, scan: u32) {
+        let (vk, action) = if scan != 0 && scan == self.stop_scan {
+            (self.stop_vk, Some(Action::Stop))
+        } else if scan != 0 && scan == self.next_scan {
+            (self.next_vk, Some(Action::Next))
+        } else {
+            (0, None)
+        };
+        let (Some(action), true) = (action, vk != 0 && vk < 256) else {
+            return;
+        };
+        let slot = vk as usize;
+        if self.held[slot] && !retrigger_ready(self.last_fire[slot]) {
+            return;
+        }
+        // Marking the letter as held swallows the duplicate plain key-down
+        // some firmwares send right after the combined event.
+        self.held[slot] = true;
+        self.last_fire[slot] = Some(std::time::Instant::now());
+        tracing::debug!("fn scan hotkey {action:?}");
+        self.emit(action);
     }
 
     /// Returns an action on the first key-down of a media key; repeats while
@@ -118,10 +168,11 @@ impl FnState {
             self.media_held[slot] = false;
             return None;
         }
-        if self.media_held[slot] {
+        if self.media_held[slot] && !retrigger_ready(self.media_last[slot]) {
             return None;
         }
         self.media_held[slot] = true;
+        self.media_last[slot] = Some(std::time::Instant::now());
         let action = match slot {
             0 => Action::Next,
             1 => Action::Prev,
@@ -129,9 +180,7 @@ impl FnState {
             _ => Action::Toggle,
         };
         tracing::debug!("media key {action:?}");
-        let _ = self.tx.send(action);
-        self.ctx.request_repaint();
-        crate::win::native::wake_window();
+        self.emit(action);
         Some(action)
     }
 }
@@ -153,9 +202,13 @@ pub fn start(
             ctx: ctx.clone(),
             stop_vk: stop.vk,
             next_vk: next.vk,
+            stop_scan: stop.scan,
+            next_scan: next.scan,
             fn_down: false,
             held: [false; 256],
+            last_fire: [None; 256],
             media_held: [false; 4],
+            media_last: [None; 4],
             master,
         });
     }
@@ -198,6 +251,121 @@ pub fn start(
         })
         .ok();
     rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Harness {
+        state: FnState,
+        rx: Receiver<Action>,
+    }
+
+    fn harness() -> Harness {
+        let (tx, rx) = mpsc::channel();
+        Harness {
+            state: FnState {
+                tx,
+                ctx: eframe::egui::Context::default(),
+                stop_vk: 0x44,
+                next_vk: 0x53,
+                stop_scan: 0x20,
+                next_scan: 0x1F,
+                fn_down: false,
+                held: [false; 256],
+                last_fire: [None; 256],
+                media_held: [false; 4],
+                media_last: [None; 4],
+                master: true,
+            },
+            rx,
+        }
+    }
+
+    fn actions(rx: &Receiver<Action>) -> Vec<Action> {
+        rx.try_iter().collect()
+    }
+
+    #[test]
+    fn combined_scan_event_fires_once_per_press() {
+        let mut h = harness();
+        h.state.feed(0xFF, 0x20, true);
+        assert_eq!(actions(&h.rx), vec![Action::Stop]);
+        // Repeated down without an up stays inside the cooldown.
+        h.state.feed(0xFF, 0x20, true);
+        assert!(actions(&h.rx).is_empty());
+        h.state.feed(0xFF, 0x20, false);
+        // Firmware follows the combined event with a plain letter down/up.
+        h.state.feed(0x44, 0x20, true);
+        h.state.feed(0x44, 0x20, false);
+        h.state.feed(0xFF, 0x20, true);
+        assert_eq!(actions(&h.rx), vec![Action::Stop]);
+        h.state.feed(0xFF, 0x1F, true);
+        assert_eq!(actions(&h.rx), vec![Action::Next]);
+    }
+
+    #[test]
+    fn pseudo_fn_then_letter_fires_every_press() {
+        let mut h = harness();
+        h.state.feed(0xFF, 0x63, true);
+        for _ in 0..3 {
+            h.state.feed(0x44, 0x20, true);
+            h.state.feed(0x44, 0x20, false);
+        }
+        assert_eq!(
+            actions(&h.rx),
+            vec![Action::Stop, Action::Stop, Action::Stop]
+        );
+        h.state.feed(0x53, 0x1F, true);
+        h.state.feed(0x53, 0x1F, false);
+        assert_eq!(actions(&h.rx), vec![Action::Next]);
+    }
+
+    #[test]
+    fn lost_key_up_retriggers_after_cooldown() {
+        let mut h = harness();
+        h.state.feed(0xFF, 0x63, true);
+        h.state.feed(0x44, 0x20, true);
+        assert_eq!(actions(&h.rx), vec![Action::Stop]);
+        // The letter-up never arrived; a fast re-press is swallowed...
+        h.state.feed(0x44, 0x20, true);
+        assert!(actions(&h.rx).is_empty());
+        // ...but that latch must expire instead of killing the hotkey.
+        std::thread::sleep(RETRIGGER + std::time::Duration::from_millis(60));
+        h.state.feed(0x44, 0x20, true);
+        assert_eq!(actions(&h.rx), vec![Action::Stop]);
+    }
+
+    #[test]
+    fn letter_without_fn_does_nothing() {
+        let mut h = harness();
+        h.state.feed(0x44, 0x20, true);
+        h.state.feed(0x44, 0x20, false);
+        assert!(actions(&h.rx).is_empty());
+    }
+
+    #[test]
+    fn duplicate_letter_down_after_combined_event_is_swallowed() {
+        let mut h = harness();
+        h.state.feed(0xFF, 0x20, true);
+        assert_eq!(actions(&h.rx), vec![Action::Stop]);
+        h.state.feed(0x44, 0x20, true);
+        assert!(actions(&h.rx).is_empty());
+    }
+
+    #[test]
+    fn media_key_fires_on_first_down_only() {
+        let mut h = harness();
+        assert_eq!(h.state.feed_media(0, true), Some(Action::Next));
+        assert_eq!(h.state.feed_media(0, true), None);
+        h.state.feed_media(0, false);
+        std::thread::sleep(RETRIGGER + std::time::Duration::from_millis(60));
+        assert_eq!(h.state.feed_media(0, true), Some(Action::Next));
+        assert_eq!(h.state.feed_media(1, true), Some(Action::Prev));
+        assert_eq!(h.state.feed_media(2, true), Some(Action::Stop));
+        assert_eq!(h.state.feed_media(3, true), Some(Action::Toggle));
+    }
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
