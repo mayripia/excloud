@@ -107,7 +107,21 @@ AppData paths are used in that case), `excloud.exe --install` performs the same 
 install from a terminal, and `uninstall.exe --yes` runs the uninstaller without showing
 a window.
 
-Requirements: Windows 10/11 x64.
+## System requirements
+
+- **Windows 10 or Windows 11, 64-bit (x64).** Regular consumer and business editions —
+  Home, Pro, Enterprise, Education — are all supported; no special build, Insider
+  channel, extra runtime (WebView2, .NET, Visual C++ redistributable) or administrator
+  rights are needed. Install, settings and uninstall all stay per-user.
+- The download is a single x64 executable. There is no 32-bit or native ARM64 build;
+  Windows 10 on ARM is not supported, while Windows 11 on ARM can run the x64 build
+  through Microsoft's x64 emulation.
+- The UI is GPU-rendered through OpenGL 3.3, so it needs a current graphics driver.
+  Every GPU that has Windows 10/11 drivers — Intel HD/UHD, AMD, NVIDIA — qualifies.
+  Windows 7 and 8.1 are not supported: the Rust 2024 toolchain and egui that the app is
+  built on require Windows 10 or newer, and no Windows 11-only API is used.
+- Tested on Windows 11 (build 10.0.26300), which is what the performance numbers above
+  were measured on.
 
 ## Build from source
 
@@ -152,7 +166,7 @@ buffer that goes to the speakers, so the bars match what you hear.
 
 ## Limitations
 
-- Windows only.
+- Windows only: Windows 10/11 x64, see [System requirements](#system-requirements).
 - Unofficial client; not affiliated with SoundCloud. Use it with your own account and
   respect SoundCloud's terms.
 - The web session tokens are short-lived by design; the app refreshes them automatically,
