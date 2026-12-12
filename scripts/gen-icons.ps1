@@ -10,34 +10,28 @@ $family = $pfc.Families[0]
 
 $blue = [System.Drawing.Color]::FromArgb(255, 0, 126, 255)
 $ink = [System.Drawing.Color]::FromArgb(255, 16, 17, 21)
-$border = [System.Drawing.Color]::FromArgb(255, 224, 225, 232)
-$top = [System.Drawing.Color]::FromArgb(255, 254, 254, 255)
-$bottom = [System.Drawing.Color]::FromArgb(255, 246, 246, 249)
+$card = [System.Drawing.Color]::White
 
-# Squircle: superellipse sampled every degree so the curvature runs smoothly
-# along the edges instead of breaking where circular arcs meet the straight
-# sides. Exponent 3.6 reads as a generous, even rounding.
-function New-SquirclePath([single]$w, [single]$h, [double]$n) {
-    $segments = 720
-    $pts = New-Object 'System.Drawing.PointF[]' $segments
-    $cx = $w / 2.0
-    $cy = $h / 2.0
-    for ($i = 0; $i -lt $segments; $i++) {
-        $t = 2.0 * [Math]::PI * $i / $segments
-        $c = [Math]::Cos($t)
-        $s = [Math]::Sin($t)
-        $x = $cx + $cx * [Math]::Sign($c) * [Math]::Pow([Math]::Abs($c), 2.0 / $n)
-        $y = $cy + $cy * [Math]::Sign($s) * [Math]::Pow([Math]::Abs($s), 2.0 / $n)
-        $pts[$i] = New-Object System.Drawing.PointF ([single]$x), ([single]$y)
-    }
+# Card geometry copied from the Antigravity icon: the white plate covers 82%
+# of the canvas and its corners use 28.8% of the plate side, which is what
+# gives the large, even rounding on all four corners. No border, flat white.
+function New-CardPath([single]$big) {
+    $margin = [single]($big * 0.09)
+    $side = [single]($big - 2 * $margin)
+    $r = [single]($side * 0.288)
+    $d = [single]($r * 2)
     $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddPolygon($pts)
+    $path.AddArc($margin, $margin, $d, $d, 180, 90)
+    $path.AddArc($margin + $side - $d, $margin, $d, $d, 270, 90)
+    $path.AddArc($margin + $side - $d, $margin + $side - $d, $d, $d, 0, 90)
+    $path.AddArc($margin, $margin + $side - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
     return $path
 }
 
 function New-Card([int]$size) {
-    # Render 16x oversized for small icons and 10x for mid sizes; the single
-    # high-quality downsample keeps strokes crisp at every size.
+    # Render oversized and downsample once; that keeps edges crisp at every
+    # size without relying on the ICO reader's interpolation.
     $ss = if ($size -le 64) { 16 } elseif ($size -le 256) { 10 } else { 4 }
     $big = [int]($size * $ss)
     $k = $big / 1024.0
@@ -51,38 +45,33 @@ function New-Card([int]$size) {
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $inset = [single]($big * 0.012)
-    $path = New-SquirclePath ([single]($big - 2 * $inset)) ([single]($big - 2 * $inset)) 3.6
-    $m0 = New-Object System.Drawing.Drawing2D.Matrix
-    $m0.Translate($inset, $inset)
-    $path.Transform($m0)
-
-    $rect = New-Object System.Drawing.Rectangle 0, 0, $big, $big
-    $fill = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $top, $bottom, 90.0
+    $path = New-CardPath ([single]$big)
+    $fill = New-Object System.Drawing.SolidBrush $card
     $g.FillPath($fill, $path)
 
     $clip = $g.Save()
     $g.SetClip($path)
 
-    # Wordmark: "ex" left-aligned in the upper-left half, slash rising to the
-    # top-right. Bounds are scaled uniformly so the letterforms keep shape.
-    # At 24 px and below the slash turns into a smudge, so the mark switches
-    # to a larger centered wordmark without it.
+    # Wordmark: "ex" with the slash rising to the top-right. At 24 px and
+    # below the slash smears, so the mark becomes a larger centered "ex".
     $tiny = $size -le 24
     if ($tiny) {
-        $boxW = 760.0; $boxH = 360.0; $left = $big / 2.0 - 380.0 * $k
-        $centerY = $big / 2.0; $strokeW = 30.0
+        $boxW = 680.0; $boxH = 330.0; $left = $big / 2.0 - 340.0 * $k
+        $centerY = $big / 2.0; $strokeW = 28.0
     } else {
         $boxW = 580.0; $boxH = 270.0; $left = 120.0 * $k
         $centerY = 520.0 * $k; $strokeW = 21.0
+        # Shrink the mark 10% around the plate centre so the white margins
+        # stay even (matches the airiness of the reference icon).
+        $wm = New-Object System.Drawing.Drawing2D.Matrix 0.9, 0, 0, 0.9, ([single](30.5 * $k)), ([single](42.8 * $k))
+        $g.Transform = $wm
     }
 
     $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
     $sf = [System.Drawing.StringFormat]::GenericTypographic
     $gp.AddString('ex', $family, 0, 1000.0, (New-Object System.Drawing.PointF 0, 0), $sf)
     $b = $gp.GetBounds()
-    $scale = [Math]::Min($boxW * $k / $b.Width, $boxH * $k / $b.Height)
-    $scale = [single]$scale
+    $scale = [single]([Math]::Min($boxW * $k / $b.Width, $boxH * $k / $b.Height))
     $m = New-Object System.Drawing.Drawing2D.Matrix
     $m.Scale($scale, $scale)
     $gp.Transform($m)
@@ -110,14 +99,10 @@ function New-Card([int]$size) {
     }
 
     $g.Restore($clip)
-
-    $borderWidth = [single]([Math]::Max(1.0, $big * 0.0045))
-    $borderPen = New-Object System.Drawing.Pen $border, $borderWidth
-    $borderPen.Alignment = [System.Drawing.Drawing2D.PenAlignment]::Inset
-    $g.DrawPath($borderPen, $path)
+    $g.ResetTransform()
 
     $fill.Dispose(); $blueBrush.Dispose(); $thick.Dispose()
-    $borderPen.Dispose(); $path.Dispose(); $gp.Dispose(); $g.Dispose()
+    $path.Dispose(); $gp.Dispose(); $g.Dispose()
 
     $out = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $og = [System.Drawing.Graphics]::FromImage($out)
