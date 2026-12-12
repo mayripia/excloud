@@ -15,8 +15,8 @@ $card = [System.Drawing.Color]::White
 # Card geometry copied from the Antigravity icon: the white plate covers 82%
 # of the canvas and its corners use 28.8% of the plate side, which is what
 # gives the large, even rounding on all four corners. No border, flat white.
-function New-CardPath([single]$big) {
-    $margin = [single]($big * 0.09)
+function New-CardPath([single]$big, [single]$marginFactor) {
+    $margin = [single]($big * $marginFactor)
     $side = [single]($big - 2 * $margin)
     $r = [single]($side * 0.288)
     $d = [single]($r * 2)
@@ -45,7 +45,11 @@ function New-Card([int]$size) {
     $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $path = New-CardPath ([single]$big)
+    # At taskbar sizes the standard 9% margin leaves the plate visibly smaller
+    # than neighbouring app icons, so those entries (24/32/16) fill more of the
+    # canvas. Explorer-desktop sizes keep the airy reference margin.
+    $marginFactor = if ($size -le 32) { 0.045 } else { 0.09 }
+    $path = New-CardPath ([single]$big) ([single]$marginFactor)
     $fill = New-Object System.Drawing.SolidBrush $card
     $g.FillPath($fill, $path)
 
@@ -77,10 +81,9 @@ function New-Card([int]$size) {
     $gp.Transform($m2)
 
     if (-not $tiny) {
-        # The mark is laid out big, then scaled to 0.6 of the v4 size (the
-        # inner "ex/" letters 1/1.5 smaller, per request) around its own
-        # centre, keeping exactly the position the v4 layout produced. Pen
-        # widths scale with the matrix, so the stroke stays even.
+        # The mark is laid out big, then scaled to 0.65 of the v4 size around
+        # its own centre, keeping exactly the position the v4 layout produced.
+        # Pen widths scale with the matrix, so the stroke stays even.
         $placed = $gp.GetBounds()
         $half = 39.0 * $k
         $nx = 0.9324; $ny = 0.3616
@@ -92,7 +95,7 @@ function New-Card([int]$size) {
         $markCy = ([Math]::Min($placed.Y, $slashTop) + [Math]::Max($placed.Y + $placed.Height, $slashBottom)) / 2.0
         $cx = 0.9 * $markCx + 30.5 * $k
         $cy = 0.9 * $markCy + 42.8 * $k
-        $s = 0.6
+        $s = 0.65
         $wm = New-Object System.Drawing.Drawing2D.Matrix ([single]$s), ([single]0), ([single]0), ([single]$s), ([single]($cx - $s * $markCx)), ([single]($cy - $s * $markCy))
         $g.Transform = $wm
     }
