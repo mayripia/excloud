@@ -370,24 +370,6 @@ pub fn setup_mode() -> bool {
         .is_some_and(|stem| stem.contains("setup"))
 }
 
-fn load_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon-256.png"))
-        .ok()?
-        .to_rgba8();
-    let pixels = image
-        .pixels()
-        .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
-        .collect();
-    Some(ctx.load_texture(
-        "setup-logo",
-        egui::ColorImage::new(
-            [image.width() as usize, image.height() as usize],
-            pixels,
-        ),
-        egui::TextureOptions::LINEAR,
-    ))
-}
-
 fn paint_shell(ui: &egui::Ui) {
     let rect = ui.ctx().content_rect();
     let painter = ui.ctx().layer_painter(egui::LayerId::background());
@@ -400,7 +382,7 @@ fn paint_shell(ui: &egui::Ui) {
     );
     let grad = egui::Rect::from_min_max(
         rect.min + egui::vec2(0.5, 0.5),
-        egui::pos2(rect.right() - 0.5, rect.top() + 118.0),
+        egui::pos2(rect.right() - 0.5, rect.top() + 72.0),
     );
     painter.rect_filled(
         grad,
@@ -412,25 +394,11 @@ fn paint_shell(ui: &egui::Ui) {
         },
         theme::SURFACE,
     );
-    painter.hline(
-        grad.x_range().shrink(22.0),
-        grad.bottom(),
-        egui::Stroke::new(1.0, theme::BORDER),
-    );
 }
 
-fn shell_header(ui: &mut egui::Ui, logo: &Option<egui::TextureHandle>, subtitle: &str) -> bool {
+fn shell_header(ui: &mut egui::Ui, subtitle: &str) -> bool {
     let mut close = false;
     ui.horizontal(|ui| {
-        if let Some(logo) = logo {
-            // The plate artwork already carries its rounded corners and
-            // transparency; an extra radius here clipped them into fringes.
-            ui.add(
-                egui::Image::new(egui::load::SizedTexture::new(logo.id(), egui::vec2(52.0, 52.0)))
-                    .fit_to_exact_size(egui::vec2(52.0, 52.0)),
-            );
-        }
-        ui.add_space(10.0);
         ui.vertical(|ui| {
             ui.add_space(1.0);
             ui.horizontal(|ui| {
@@ -470,7 +438,6 @@ struct SetupApp {
     phase: Phase,
     rx: Option<Receiver<Result<PathBuf, String>>>,
     target: Result<PathBuf, String>,
-    logo: Option<egui::TextureHandle>,
     upgrading: bool,
     styled: bool,
     region_for: Option<egui::Vec2>,
@@ -480,13 +447,11 @@ impl SetupApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
         crate::i18n::set(crate::i18n::resolve(crate::i18n::Language::Auto));
-        let logo = load_logo(&cc.egui_ctx);
         let upgrading = installed_version().is_some_and(|v| v != env!("CARGO_PKG_VERSION"));
         Self {
             phase: Phase::Ready,
             rx: None,
             target: install_dir().map_err(|err| format!("{err:#}")),
-            logo,
             upgrading,
             styled: false,
             region_for: None,
@@ -778,7 +743,7 @@ impl eframe::App for SetupApp {
         paint_shell(ui);
 
         let drag = ui.interact(
-            egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::vec2(ui.ctx().content_rect().width(), 96.0)),
+            egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::vec2(ui.ctx().content_rect().width(), 76.0)),
             egui::Id::new("setup-drag"),
             egui::Sense::click_and_drag(),
         );
@@ -790,7 +755,7 @@ impl eframe::App for SetupApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(26, 22)))
             .show(ui, |ui| {
-                if shell_header(ui, &self.logo, &subtitle) {
+                if shell_header(ui, &subtitle) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 self.body(ui);
@@ -818,7 +783,6 @@ struct UninstallApp {
     phase: UninstallPhase,
     rx: Option<Receiver<Result<PathBuf, String>>>,
     dir: PathBuf,
-    logo: Option<egui::TextureHandle>,
     armed: bool,
     pending: Vec<PathBuf>,
     styled: bool,
@@ -837,7 +801,6 @@ impl UninstallApp {
             phase: UninstallPhase::Ready,
             rx: None,
             dir,
-            logo: load_logo(&cc.egui_ctx),
             armed: false,
             pending: Vec::new(),
             styled: false,
@@ -1108,7 +1071,7 @@ impl eframe::App for UninstallApp {
         let drag = ui.interact(
             egui::Rect::from_min_size(
                 ui.ctx().content_rect().min,
-                egui::vec2(ui.ctx().content_rect().width(), 96.0),
+                egui::vec2(ui.ctx().content_rect().width(), 76.0),
             ),
             egui::Id::new("uninstall-drag"),
             egui::Sense::click_and_drag(),
@@ -1121,7 +1084,7 @@ impl eframe::App for UninstallApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(26, 22)))
             .show(ui, |ui| {
-                if shell_header(ui, &self.logo, &subtitle) {
+                if shell_header(ui, &subtitle) {
                     self.request_close(ui.ctx());
                 }
                 self.body(ui);

@@ -104,7 +104,7 @@ function New-Card([int]$size, [single]$margin = 0.0) {
         # Taskbar renditions keep the same plate but a larger wordmark, so
         # "ex/" stays readable next to other app icons; desktop sizes keep the
         # airy reference layout.
-        $s = if ($size -le 32) { 0.8 } else { 0.65 }
+        $s = if ($size -le 32) { 0.92 } else { 0.65 }
         $wm = New-Object System.Drawing.Drawing2D.Matrix ([single]$s), ([single]0), ([single]0), ([single]$s), ([single]($cx - $s * $markCx)), ([single]($cy - $s * $markCy))
         $g.Transform = $wm
     }

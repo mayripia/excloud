@@ -4451,6 +4451,27 @@ impl App {
             self.playlist_edit = None;
         }
     }
+
+    /// Every distinct press is applied in order: duplicates are collapsed in
+    /// the hook (twin scan/media events). Shared by `ui` and `logic` so keys
+    /// work while the window is minimized, when eframe runs no ui passes.
+    fn apply_hotkeys(&mut self) {
+        let mut hotkeys = Vec::new();
+        if let Some(rx) = &self.hotkey_rx {
+            while let Ok(action) = rx.try_recv() {
+                hotkeys.push(action);
+            }
+        }
+        for action in hotkeys {
+            tracing::info!("hotkey {action:?} applied");
+            match action {
+                crate::win::hotkeys::Action::Stop => self.stop_playback(),
+                crate::win::hotkeys::Action::Next => self.next_track(),
+                crate::win::hotkeys::Action::Prev => self.prev_track(),
+                crate::win::hotkeys::Action::Toggle => self.toggle_playback(),
+            }
+        }
+    }
 }
 
 impl eframe::App for App {
@@ -4468,6 +4489,17 @@ impl eframe::App for App {
         if crate::win::native::terminate_now() {
             return;
         }
+    }
+
+    /// Runs instead of `ui` while the window is hidden (minimized): eframe
+    /// skips painting passes there, so background hotkeys and the events they
+    /// trigger (stream URL fetch, end of track) must be drained from here.
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        while let Ok(event) = self.events_rx.try_recv() {
+            self.handle_event(event);
+        }
+        self.apply_hotkeys();
+        self.poll_playback();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -4494,24 +4526,7 @@ impl eframe::App for App {
             self.handle_event(event);
         }
 
-        // A burst of presses that queued up while the window was in the
-        // background is applied as one action: replaying every stale skip was
-        // what made the player stutter through several tracks at once.
-        let mut last_hotkey = None;
-        if let Some(rx) = &self.hotkey_rx {
-            while let Ok(action) = rx.try_recv() {
-                last_hotkey = Some(action);
-            }
-        }
-        if let Some(action) = last_hotkey {
-            tracing::debug!("hotkey action {action:?}");
-            match action {
-                crate::win::hotkeys::Action::Stop => self.stop_playback(),
-                crate::win::hotkeys::Action::Next => self.next_track(),
-                crate::win::hotkeys::Action::Prev => self.prev_track(),
-                crate::win::hotkeys::Action::Toggle => self.toggle_playback(),
-            }
-        }
+        self.apply_hotkeys();
 
         // Space toggles playback while the window is active, unless a text
         // field currently owns the keyboard.
