@@ -1,11 +1,11 @@
 [package]
 name = "scplayer"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "Native SoundCloud player for Windows"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
 egui = "0.38"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "socks", "json", "gzip", "http2", "charset", "form"] }
