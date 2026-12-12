@@ -41,9 +41,11 @@ impl App {
                     ui.add_space(10.0);
                     ui.label(t(
                         "2. F12 → Application tab → Cookies → https://soundcloud.com. \
-                         Copy anything: the whole list, a single row, or just the values.",
+                         Find oauth_token in the list — that is the value you need; \
+                         oauth_refresh_token sits next to it when present.",
                         "2. F12 → вкладка Application (Хранилище) → Cookies → https://soundcloud.com. \
-                         Копируйте что угодно: весь список, одну строку или просто значения.",
+                         Найдите в списке oauth_token — это нужное значение; \
+                         рядом, если есть, лежит oauth_refresh_token.",
                     ));
 
                     ui.add_space(10.0);
