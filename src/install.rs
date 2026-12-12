@@ -11,7 +11,9 @@ use windows::Win32::System::Com::{
     IPersistFile,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{
+    IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
 };
@@ -48,6 +50,7 @@ pub fn run() -> anyhow::Result<PathBuf> {
         .and_then(|dirs| dirs.desktop_dir().map(Path::to_path_buf))
         .ok_or_else(|| anyhow!("desktop directory not found"))?;
     create_shortcut(&desktop.join("excloud.lnk"), &target, &dir)?;
+    refresh_shell_icons();
     let legacy = desktop.join("excloud — SoundCloud player.lnk");
     if legacy.exists() {
         let _ = fs::remove_file(legacy);
@@ -66,6 +69,16 @@ fn ensure_uninstaller(dir: &Path, target: &Path) -> anyhow::Result<()> {
         fs::copy(target, &link).context("copy uninstaller")?;
     }
     Ok(())
+}
+
+/// Explorer caches shell icons per path and can keep showing the bitmap of a
+/// previous build after the executable is replaced; nudge it to re-read both
+/// the file and the shortcut.
+fn refresh_shell_icons() {
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+    let _ = hidden("ie4uinit.exe").arg("-show").spawn().map(|mut c| c.wait());
 }
 
 fn hidden(program: &str) -> Command {
