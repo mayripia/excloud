@@ -197,15 +197,13 @@ fn valid_mark(ui: &mut egui::Ui, ok: bool) {
         return;
     }
     let center = rect.center();
-    let painter = ui.painter();
-    painter.circle_filled(center, 7.5, theme::SUCCESS);
-    painter.add(egui::Shape::line(
+    ui.painter().add(egui::Shape::line(
         vec![
-            center + egui::vec2(-3.6, 0.2),
-            center + egui::vec2(-1.0, 2.8),
-            center + egui::vec2(4.0, -3.0),
+            center + egui::vec2(-4.0, 0.3),
+            center + egui::vec2(-1.2, 3.2),
+            center + egui::vec2(4.2, -3.4),
         ],
-        egui::Stroke::new(1.7, egui::Color32::WHITE),
+        egui::Stroke::new(2.0, theme::SUCCESS),
     ));
 }
 
