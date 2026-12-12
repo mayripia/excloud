@@ -158,7 +158,7 @@ impl Api {
             for id in ids {
                 refs.push(TrackRef {
                     id,
-                    title: format!("Трек {id}"),
+                    title: crate::trf!("Track {id}", "Трек {id}"),
                     playable: true,
                     ..Default::default()
                 });

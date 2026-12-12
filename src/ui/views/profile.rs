@@ -3,13 +3,14 @@ use eframe::egui::{self, RichText};
 use crate::api::collection::CollectionSource;
 use crate::api::models::{Playlist, TrackRef, User};
 use crate::app::{App, JobMode, ProfileTab};
+use crate::i18n::t;
 use crate::ui::theme;
 use crate::ui::widgets::{self, PLAYLIST_ROW_HEIGHT, TRACK_ROW_HEIGHT, USER_ROW_HEIGHT};
 
 impl App {
     pub(crate) fn view_profile(&mut self, ui: &mut egui::Ui) {
         let Some(user_id) = self.profile.as_ref().map(|profile| profile.user_id) else {
-            ui.label(RichText::new("Профиль не выбран").color(theme::MUTED));
+            ui.label(RichText::new(t("No profile selected", "Профиль не выбран")).color(theme::MUTED));
             return;
         };
         let (user, loading_user, error, follow_busy, following, tab) = {
@@ -55,7 +56,8 @@ impl App {
                         };
                         ui.label(RichText::new(handle).color(theme::MUTED).size(14.0));
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(crate::trf!(
+                                "{} followers · {} followings · {} tracks · {} playlists",
                                 "{} подписчиков · {} подписок · {} треков · {} плейлистов",
                                 user.followers_count,
                                 user.followings_count,
@@ -68,9 +70,9 @@ impl App {
                     }
                     None => {
                         let text = if loading_user {
-                            "Загружаем профиль…"
+                            t("Loading profile…", "Загружаем профиль…")
                         } else {
-                            "Профиль"
+                            t("Profile", "Профиль")
                         };
                         ui.label(RichText::new(text).strong().size(24.0));
                     }
@@ -81,9 +83,9 @@ impl App {
                 if !is_me && self.session.is_logged_in() {
                     ui.add_space(4.0);
                     let label = if following.unwrap_or(false) {
-                        "Отписаться"
+                        t("Unfollow", "Отписаться")
                     } else {
-                        "Подписаться"
+                        t("Follow", "Подписаться")
                     };
                     if ui
                         .add_enabled(!follow_busy, egui::Button::new(label))
@@ -101,11 +103,11 @@ impl App {
             ui,
             &mut new_tab,
             &[
-                (ProfileTab::Tracks, "Треки"),
-                (ProfileTab::Playlists, "Плейлисты"),
-                (ProfileTab::Likes, "Лайки"),
-                (ProfileTab::Reposts, "Репосты"),
-                (ProfileTab::Followings, "Подписки"),
+                (ProfileTab::Tracks, t("Tracks", "Треки")),
+                (ProfileTab::Playlists, t("Playlists", "Плейлисты")),
+                (ProfileTab::Likes, t("Likes", "Лайки")),
+                (ProfileTab::Reposts, t("Reposts", "Репосты")),
+                (ProfileTab::Followings, t("Following", "Подписки")),
             ],
         );
         if new_tab != tab {
@@ -147,15 +149,21 @@ impl App {
         let mut mode: Option<JobMode> = None;
         ui.horizontal(|ui| {
             if ui
-                .button("Играть всё")
-                .on_hover_text("Собрать всю коллекцию в исходном порядке")
+                .button(t("Play all", "Играть всё"))
+                .on_hover_text(t(
+                    "Collect the whole collection in its original order",
+                    "Собрать всю коллекцию в исходном порядке",
+                ))
                 .clicked()
             {
                 mode = Some(JobMode::PlayAll);
             }
             if ui
-                .button("Перемешать всё")
-                .on_hover_text("Полная выгрузка всех треков вкладки и перемешивание целиком")
+                .button(t("Shuffle all", "Перемешать всё"))
+                .on_hover_text(t(
+                    "Fetch every track in this tab and shuffle the whole list",
+                    "Полная выгрузка всех треков вкладки и перемешивание целиком",
+                ))
                 .clicked()
             {
                 mode = Some(JobMode::Shuffle);
@@ -165,15 +173,15 @@ impl App {
             let (source, label) = match tab {
                 ProfileTab::Tracks => (
                     CollectionSource::UserTracks(user_id),
-                    "Собираем треки профиля…",
+                    t("Collecting profile tracks…", "Собираем треки профиля…"),
                 ),
                 ProfileTab::Likes => (
                     CollectionSource::UserLikes(user_id),
-                    "Собираем лайки профиля…",
+                    t("Collecting profile likes…", "Собираем лайки профиля…"),
                 ),
                 ProfileTab::Reposts => (
                     CollectionSource::UserReposts(user_id),
-                    "Собираем репосты профиля…",
+                    t("Collecting profile reposts…", "Собираем репосты профиля…"),
                 ),
                 ProfileTab::Playlists => unreachable!(),
                 ProfileTab::Followings => unreachable!(),
@@ -192,9 +200,11 @@ impl App {
                 ui.spinner();
             } else if started && error.is_none() {
                 let message = match tab {
-                    ProfileTab::Likes => "Этот пользователь скрыл лайки или их пока нет",
-                    ProfileTab::Reposts => "Репостов пока нет",
-                    _ => "Треков пока нет",
+                    ProfileTab::Likes => {
+                        t("This user has hidden their likes, or there are none", "Этот пользователь скрыл лайки или их пока нет")
+                    }
+                    ProfileTab::Reposts => t("No reposts yet", "Репостов пока нет"),
+                    _ => t("No tracks yet", "Треков пока нет"),
                 };
                 ui.label(RichText::new(message).color(theme::MUTED));
             }
@@ -233,7 +243,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -261,7 +271,7 @@ impl App {
             if loading {
                 ui.spinner();
             } else if started && error.is_none() {
-                ui.label(RichText::new("Плейлистов пока нет").color(theme::MUTED));
+                ui.label(RichText::new(t("No playlists yet", "Плейлистов пока нет")).color(theme::MUTED));
             }
             return;
         }
@@ -291,7 +301,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -319,7 +329,7 @@ impl App {
             if loading {
                 ui.spinner();
             } else if started && error.is_none() {
-                ui.label(RichText::new("Подписок пока нет").color(theme::MUTED));
+                ui.label(RichText::new(t("Not following anyone yet", "Подписок пока нет")).color(theme::MUTED));
             }
             return;
         }
@@ -349,7 +359,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }

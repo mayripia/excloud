@@ -266,7 +266,7 @@ impl Engine {
                     })
                     .await;
                     if let Err(err) = joined {
-                        shared.fail(generation, format!("аудиопоток упал: {err}"));
+                        shared.fail(generation, crate::trf!("audio stream failed: {err}", "аудиопоток упал: {err}"));
                     }
                 }
                 Err(err) => {
@@ -400,7 +400,7 @@ fn run_decode(shared: Arc<Shared>, generation: u64, path: PathBuf, start_ms: u64
             match make_resampler(rate, out_rate, out_channels) {
                 Ok(created) => resampler = Some(created),
                 Err(err) => {
-                    failure = Some(format!("ресемплер: {err}"));
+                    failure = Some(crate::trf!("resampler: {err}", "ресемплер: {err}"));
                     return Control::Stop;
                 }
             }
@@ -451,7 +451,7 @@ fn run_decode(shared: Arc<Shared>, generation: u64, path: PathBuf, start_ms: u64
             }
         }
         Err(err) => {
-            shared.fail(generation, format!("декодирование: {err:#}"));
+            shared.fail(generation, crate::trf!("decoding: {err:#}", "декодирование: {err:#}"));
         }
     }
 }
@@ -467,7 +467,7 @@ fn make_resampler(from: u32, to: u32, channels: usize) -> anyhow::Result<Async<f
         channels,
         FixedAsync::Input,
     )
-    .map_err(|err| anyhow::Error::new(err).context("не удалось создать ресемплер"))
+    .map_err(|err| anyhow::Error::new(err).context(crate::i18n::t("failed to create the resampler", "не удалось создать ресемплер")))
 }
 
 fn process_chunk(

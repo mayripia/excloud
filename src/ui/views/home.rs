@@ -4,22 +4,26 @@ use eframe::egui::{self, RichText};
 
 use crate::app::App;
 use crate::audio::{PlayState, RepeatMode};
+use crate::i18n::t;
 use crate::ui::theme;
 use crate::ui::widgets::{self, TRACK_ROW_HEIGHT};
 
 const SPECTRUM_BANDS: usize = 72;
 
-fn tracks_word(count: usize) -> &'static str {
+fn tracks_word(count: usize) -> String {
+    if !crate::i18n::is_ru() {
+        return if count == 1 { "track".to_string() } else { "tracks".to_string() };
+    }
     let tail = count % 100;
     let digit = count % 10;
     if (11..=14).contains(&tail) {
-        "треков"
+        "треков".to_string()
     } else if digit == 1 {
-        "трек"
+        "трек".to_string()
     } else if (2..=4).contains(&digit) {
-        "трека"
+        "трека".to_string()
     } else {
-        "треков"
+        "треков".to_string()
     }
 }
 
@@ -46,11 +50,14 @@ fn fit_title_size(ui: &egui::Ui, text: &str, start: f32, min: f32, max_width: f3
 
 impl App {
     pub(crate) fn view_home(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Главная");
+        ui.heading(t("Home", "Главная"));
         ui.label(
-            RichText::new("Очередь воспроизведения и живой спектр звука")
-                .color(theme::MUTED)
-                .small(),
+            RichText::new(t(
+                "Playback queue and live audio spectrum",
+                "Очередь воспроизведения и живой спектр звука",
+            ))
+            .color(theme::MUTED)
+            .small(),
         );
         ui.add_space(10.0);
 
@@ -158,15 +165,15 @@ impl App {
                                 );
                                 ui.add_space(6.0);
                                 let status = if pending {
-                                    "Пауза"
+                                    t("Paused", "Пауза")
                                 } else {
                                     match state {
-                                        PlayState::Playing => "Играет",
-                                        PlayState::Buffering => "Буферизация…",
-                                        PlayState::Paused => "Пауза",
-                                        PlayState::Ended => "Завершено",
-                                        PlayState::Error => "Ошибка воспроизведения",
-                                        PlayState::Idle => "Готово к запуску",
+                                        PlayState::Playing => t("Playing", "Играет"),
+                                        PlayState::Buffering => t("Buffering…", "Буферизация…"),
+                                        PlayState::Paused => t("Paused", "Пауза"),
+                                        PlayState::Ended => t("Finished", "Завершено"),
+                                        PlayState::Error => t("Playback error", "Ошибка воспроизведения"),
+                                        PlayState::Idle => t("Ready to start", "Готово к запуску"),
                                     }
                                 };
                                 let time = if duration > 0 {
@@ -184,15 +191,18 @@ impl App {
                             None => {
                                 ui.add_space(20.0);
                                 ui.label(
-                                    RichText::new("Ничего не играет")
+                                    RichText::new(t("Nothing playing", "Ничего не играет"))
                                         .strong()
                                         .size(18.0)
                                         .color(theme::TEXT),
                                 );
                                 ui.label(
-                                    RichText::new("Включите трек — здесь появится очередь и спектр")
-                                        .color(theme::MUTED)
-                                        .size(12.0),
+                                    RichText::new(t(
+                                        "Start a track — the queue and spectrum will appear here",
+                                        "Включите трек — здесь появится очередь и спектр",
+                                    ))
+                                    .color(theme::MUTED)
+                                    .size(12.0),
                                 );
                             }
                         },
@@ -292,7 +302,7 @@ impl App {
         let shuffle = self.queue.shuffle;
         let repeat = self.queue.repeat;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Очередь").strong().size(16.0));
+            ui.label(RichText::new(t("Queue", "Очередь")).strong().size(16.0));
             ui.label(
                 RichText::new(format!("{total} {}", tracks_word(total)))
                     .color(theme::MUTED)
@@ -300,17 +310,17 @@ impl App {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let repeat_label = match repeat {
-                    RepeatMode::Off => "повтор выкл.",
-                    RepeatMode::All => "повтор всех",
-                    RepeatMode::One => "повтор одного",
+                    RepeatMode::Off => t("repeat off", "повтор выкл."),
+                    RepeatMode::All => t("repeat all", "повтор всех"),
+                    RepeatMode::One => t("repeat one", "повтор одного"),
                 };
                 if widgets::ghost_button(ui, repeat_label).clicked() {
                     self.cycle_repeat();
                 }
                 let shuffle_label = if shuffle {
-                    "перемешивание вкл."
+                    t("shuffle on", "перемешивание вкл.")
                 } else {
-                    "перемешивание выкл."
+                    t("shuffle off", "перемешивание выкл.")
                 };
                 if widgets::ghost_button(ui, shuffle_label).clicked() && !self.queue.is_empty() {
                     self.toggle_shuffle();
@@ -328,15 +338,16 @@ impl App {
                 .inner_margin(egui::Margin::symmetric(18, 16))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new("Очередь пуста")
+                        RichText::new(t("The queue is empty", "Очередь пуста"))
                             .strong()
                             .size(14.0)
                             .color(theme::TEXT),
                     );
                     ui.label(
-                        RichText::new(
+                        RichText::new(t(
+                            "Start a track from the feed, search or a playlist — the queue will appear here.",
                             "Запустите трек из ленты, поиска или плейлиста — очередь появится здесь.",
-                        )
+                        ))
                         .color(theme::MUTED)
                         .size(11.5),
                     );

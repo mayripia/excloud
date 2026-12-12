@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::api::models::TrackRef;
+use crate::i18n::Language;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub version: u32,
+    pub ui: UiSettings,
     pub network: NetworkSettings,
     pub playback: PlaybackSettings,
     pub discord: DiscordSettings,
@@ -20,6 +22,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            ui: UiSettings::default(),
             network: NetworkSettings::default(),
             playback: PlaybackSettings::default(),
             discord: DiscordSettings::default(),
@@ -27,6 +30,12 @@ impl Default for Settings {
             client_id_cache: None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiSettings {
+    pub language: Language,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

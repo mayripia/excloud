@@ -3,6 +3,7 @@ use eframe::egui::{self, RichText};
 use crate::api::collection::CollectionSource;
 use crate::api::models::{Playlist, TrackRef};
 use crate::app::{App, JobMode};
+use crate::i18n::t;
 use crate::ui::theme;
 use crate::ui::widgets::{self, PLAYLIST_ROW_HEIGHT, TRACK_ROW_HEIGHT};
 
@@ -18,9 +19,9 @@ impl App {
         }
 
         ui.horizontal(|ui| {
-            ui.heading("Плейлисты");
+            ui.heading(t("Playlists", "Плейлисты"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::accent_button(ui, "Новый плейлист").clicked() {
+                if widgets::accent_button(ui, t("New playlist", "Новый плейлист")).clicked() {
                     self.playlist_form = Some(Default::default());
                 }
             });
@@ -36,11 +37,17 @@ impl App {
             if self.playlists.all.loading {
                 ui.spinner();
             } else if self.playlists.all.started && self.playlists.all.error.is_none() {
-                ui.label(RichText::new("У вас пока нет плейлистов").color(theme::MUTED));
                 ui.label(
-                    RichText::new("Создайте первый кнопкой «Новый плейлист» сверху")
-                        .color(theme::MUTED)
-                        .small(),
+                    RichText::new(t("You have no playlists yet", "У вас пока нет плейлистов"))
+                        .color(theme::MUTED),
+                );
+                ui.label(
+                    RichText::new(t(
+                        "Create your first one with the “New playlist” button above",
+                        "Создайте первый кнопкой «Новый плейлист» сверху",
+                    ))
+                    .color(theme::MUTED)
+                    .small(),
                 );
             }
             return;
@@ -67,7 +74,7 @@ impl App {
         if self.playlists.all.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -77,13 +84,13 @@ impl App {
             .nav_back
             .last()
             .map(|loc| match loc.screen {
-                crate::app::Screen::Likes => "Лайки",
-                crate::app::Screen::Profile => "Профиль",
-                crate::app::Screen::Search => "Поиск",
-                crate::app::Screen::Feed => "Лента",
-                _ => "Все плейлисты",
+                crate::app::Screen::Likes => t("Likes", "Лайки"),
+                crate::app::Screen::Profile => t("Profile", "Профиль"),
+                crate::app::Screen::Search => t("Search", "Поиск"),
+                crate::app::Screen::Feed => t("Feed", "Лента"),
+                _ => t("All playlists", "Все плейлисты"),
             })
-            .unwrap_or("Все плейлисты");
+            .unwrap_or(t("All playlists", "Все плейлисты"));
         if widgets::back_link(ui, back_label).clicked() {
             self.go_back();
             return;
@@ -97,7 +104,10 @@ impl App {
             if detail.loading {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(RichText::new("Загружаем плейлист…").color(theme::MUTED));
+                    ui.label(
+                        RichText::new(t("Loading playlist…", "Загружаем плейлист…"))
+                            .color(theme::MUTED),
+                    );
                 });
                 return;
             }
@@ -148,27 +158,34 @@ impl App {
                 widgets::rich_text(ui, self, &title, 24.0, theme::TEXT, true, true);
                 widgets::rich_text(ui, self, &author, 14.0, theme::MUTED, false, true);
                 ui.label(
-                    RichText::new(format!("{track_count} треков"))
-                        .color(theme::MUTED)
-                        .small(),
+                    RichText::new(crate::trf!(
+                        "{} tracks",
+                        "{} треков",
+                        track_count
+                    ))
+                    .color(theme::MUTED)
+                    .small(),
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if widgets::accent_button(ui, "Играть всё").clicked() {
+                    if widgets::accent_button(ui, t("Play all", "Играть всё")).clicked() {
                         job = Some(JobMode::PlayAll);
                     }
-                    if widgets::tinted_button(ui, "Перемешать", theme::ACCENT)
-                        .on_hover_text("Перемешать весь плейлист целиком, а не только видимые строки")
+                    if widgets::tinted_button(ui, t("Shuffle", "Перемешать"), theme::ACCENT)
+                        .on_hover_text(t(
+                            "Shuffle the whole playlist, not just the visible rows",
+                            "Перемешать весь плейлист целиком, а не только видимые строки",
+                        ))
                         .clicked()
                     {
                         job = Some(JobMode::Shuffle);
                     }
-                    if is_mine && widgets::ghost_button(ui, "Изменить").clicked() {
+                    if is_mine && widgets::ghost_button(ui, t("Edit", "Изменить")).clicked() {
                         edit = true;
                     }
                     if is_mine
-                        && widgets::tinted_button(ui, "Удалить", theme::ERROR)
-                            .on_hover_text("Удалить плейлист")
+                        && widgets::tinted_button(ui, t("Delete", "Удалить"), theme::ERROR)
+                            .on_hover_text(t("Delete playlist", "Удалить плейлист"))
                             .clicked()
                     {
                         delete = true;
@@ -185,7 +202,11 @@ impl App {
         if let Some(mode) = job {
             self.start_job(
                 CollectionSource::Playlist(playlist_id),
-                format!("Собираем плейлист «{title}»…"),
+                crate::trf!(
+                    "Collecting playlist “{title}”…",
+                    "Собираем плейлист «{title}»…",
+                    title = title
+                ),
                 mode,
             );
         }
@@ -193,7 +214,7 @@ impl App {
         ui.add_space(10.0);
         if tracks_len == 0 {
             ui.label(
-                RichText::new("В плейлисте нет треков")
+                RichText::new(t("This playlist has no tracks", "В плейлисте нет треков"))
                     .color(theme::MUTED),
             );
             return;

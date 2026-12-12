@@ -8,6 +8,7 @@ mod audio;
 mod browser_cookies;
 mod config;
 mod discord;
+mod i18n;
 mod install;
 mod logging;
 mod net;
@@ -25,6 +26,10 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(1);
             }
         }
+    }
+
+    if install::setup_mode() {
+        return install::run_setup();
     }
 
     if std::env::args().any(|arg| arg == "--install") {

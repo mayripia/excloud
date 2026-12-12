@@ -2,6 +2,7 @@ use eframe::egui::{self, CornerRadius, RichText, Vec2};
 
 use crate::api::models::{Playlist, TrackRef, User};
 use crate::app::App;
+use crate::i18n::t;
 use crate::ui::emoji;
 use crate::ui::icons::{self, Icon};
 use crate::ui::theme;
@@ -189,7 +190,7 @@ fn track_row_inner(
             ui.add_space(4.0);
             rich_text(ui, app, &track.title, 14.5, theme::TEXT, true, true);
             let artist = if track.artist.is_empty() {
-                "неизвестный артист".to_string()
+                t("unknown artist", "неизвестный артист").to_string()
             } else {
                 track.artist.clone()
             };
@@ -218,7 +219,7 @@ fn track_row_inner(
                     .small(),
             );
             if !track.playable {
-                ui.label(RichText::new("недоступен").color(theme::ERROR).small());
+                ui.label(RichText::new(t("unavailable", "недоступен")).color(theme::ERROR).small());
             }
             if hovered || liked {
                 let heart = mini_action(
@@ -234,7 +235,7 @@ fn track_row_inner(
                 anchor = plus.rect.left_bottom();
                 if playlist_id.is_some() {
                     remove_click = mini_action(ui, Icon::Trash, theme::MUTED)
-                        .on_hover_text("Убрать трек из плейлиста")
+                        .on_hover_text(t("Remove track from playlist", "Убрать трек из плейлиста"))
                         .clicked();
                 }
             }
@@ -299,23 +300,23 @@ pub fn playlist_row(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, index
                 .user
                 .as_ref()
                 .map(|user| user.username.clone())
-                .unwrap_or_else(|| "плейлист".to_string());
+                .unwrap_or_else(|| t("playlist", "плейлист").to_string());
             rich_text(ui, app, &author, 12.5, theme::MUTED, false, true);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(12.0);
             ui.label(
-                RichText::new(format!("{} треков", playlist.track_count))
+                RichText::new(crate::trf!("{} tracks", "{} треков", playlist.track_count))
                     .color(theme::MUTED)
                     .small(),
             );
             if hovered && owned {
                 ui.add_space(2.0);
                 delete_click = mini_action(ui, Icon::Trash, theme::MUTED)
-                    .on_hover_text("Удалить плейлист")
+                    .on_hover_text(t("Delete playlist", "Удалить плейлист"))
                     .clicked();
                 edit_click = mini_action(ui, Icon::Pencil, theme::MUTED)
-                    .on_hover_text("Изменить плейлист")
+                    .on_hover_text(t("Edit playlist", "Изменить плейлист"))
                     .clicked();
             }
         });
@@ -345,13 +346,17 @@ pub fn user_row(app: &mut App, ui: &mut egui::Ui, user: &User, index: usize) {
         ui.vertical(|ui| {
             ui.add_space(4.0);
             let name = if user.username.is_empty() {
-                format!("пользователь {}", user.id)
+                crate::trf!("user {}", "пользователь {}", user.id)
             } else {
                 user.username.clone()
             };
             rich_text(ui, app, &name, 14.5, theme::TEXT, true, true);
             ui.label(
-                RichText::new(format!("{} подписчиков", user.followers_count))
+                RichText::new(crate::trf!(
+                    "{} followers",
+                    "{} подписчиков",
+                    user.followers_count
+                ))
                     .color(theme::MUTED)
                     .size(12.5),
             );

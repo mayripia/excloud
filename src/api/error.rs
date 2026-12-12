@@ -16,18 +16,32 @@ pub enum ApiError {
 
 impl ApiError {
     pub fn user_message(&self) -> String {
+        use crate::i18n::choose;
         match self {
-            Self::Network(_) => "Нет соединения с SoundCloud. Проверьте сеть/DoH.".into(),
-            Self::AuthRequired => "Сессия истекла — импортируйте cookies заново.".into(),
-            Self::GeoBlocked => "Трек недоступен в вашем регионе. Попробуйте через прокси.".into(),
-            Self::Status { status: 403, .. } => {
-                "SoundCloud отклонил запрос (403). Возможна геоблокировка.".into()
+            Self::Network(_) => choose(
+                "No connection to SoundCloud. Check your network/DoH.".into(),
+                "Нет соединения с SoundCloud. Проверьте сеть/DoH.".into(),
+            ),
+            Self::AuthRequired => choose(
+                "Session expired — import the cookies again.".into(),
+                "Сессия истекла — импортируйте cookies заново.".into(),
+            ),
+            Self::GeoBlocked => choose(
+                "This track is unavailable in your region. Try a proxy.".into(),
+                "Трек недоступен в вашем регионе. Попробуйте через прокси.".into(),
+            ),
+            Self::Status { status: 403, .. } => choose(
+                "SoundCloud rejected the request (403). A geo-block is possible.".into(),
+                "SoundCloud отклонил запрос (403). Возможна геоблокировка.".into(),
+            ),
+            Self::Status { status: 429, .. } => choose(
+                "Too many requests, please wait a bit.".into(),
+                "Слишком много запросов, подождите немного.".into(),
+            ),
+            Self::Status { status, .. } => {
+                crate::trf!("SoundCloud error (HTTP {status}).", "Ошибка SoundCloud (HTTP {status}).")
             }
-            Self::Status { status: 429, .. } => {
-                "Слишком много запросов, подождите немного.".into()
-            }
-            Self::Status { status, .. } => format!("Ошибка SoundCloud (HTTP {status})."),
-            Self::Json(_) | Self::Other(_) => format!("Ошибка: {self}"),
+            Self::Json(_) | Self::Other(_) => crate::trf!("Error: {self}", "Ошибка: {self}"),
         }
     }
 }

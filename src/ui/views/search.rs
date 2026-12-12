@@ -3,12 +3,13 @@ use eframe::egui::{self, RichText};
 use crate::api::collection::CollectionSource;
 use crate::api::models::{Playlist, TrackRef, User};
 use crate::app::{App, JobMode, SearchTab};
+use crate::i18n::t;
 use crate::ui::theme;
 use crate::ui::widgets::{self, PLAYLIST_ROW_HEIGHT, TRACK_ROW_HEIGHT, USER_ROW_HEIGHT};
 
 impl App {
     pub(crate) fn view_search(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Поиск");
+        ui.heading(t("Search", "Поиск"));
         ui.add_space(6.0);
 
         let mut tab = self.search.tab;
@@ -16,9 +17,9 @@ impl App {
             ui,
             &mut tab,
             &[
-                (SearchTab::Tracks, "Треки"),
-                (SearchTab::Users, "Артисты"),
-                (SearchTab::Playlists, "Плейлисты"),
+                (SearchTab::Tracks, t("Tracks", "Треки")),
+                (SearchTab::Users, t("Artists", "Артисты")),
+                (SearchTab::Playlists, t("Playlists", "Плейлисты")),
             ],
         );
         self.search.tab = tab;
@@ -26,26 +27,40 @@ impl App {
         ui.add_space(6.0);
         if self.search.active_query.is_empty() {
             ui.label(
-                RichText::new("Введите запрос в строке поиска сверху — результаты появятся через мгновение")
-                    .color(theme::MUTED),
+                RichText::new(t(
+                    "Type a query in the search bar above — results will appear in a moment",
+                    "Введите запрос в строке поиска сверху — результаты появятся через мгновение",
+                ))
+                .color(theme::MUTED),
             );
             return;
         }
         ui.label(
-            RichText::new(format!("Результаты по запросу «{}»", self.search.active_query))
-                .color(theme::MUTED)
-                .small(),
+            RichText::new(crate::trf!(
+                "Results for “{}”",
+                "Результаты по запросу «{}»",
+                self.search.active_query
+            ))
+            .color(theme::MUTED)
+            .small(),
         );
         if tab == SearchTab::Tracks {
             ui.horizontal(|ui| {
-                if widgets::accent_button(ui, "Перемешать результаты")
-                    .on_hover_text("Полная выгрузка всех результатов поиска и перемешивание")
+                if widgets::accent_button(ui, t("Shuffle results", "Перемешать результаты"))
+                    .on_hover_text(t(
+                        "Fetch every search result and shuffle the whole list",
+                        "Полная выгрузка всех результатов поиска и перемешивание",
+                    ))
                     .clicked()
                 {
                     let query = self.search.active_query.clone();
                     self.start_job(
                         CollectionSource::SearchTracks(query.clone()),
-                        format!("Собираем результаты «{query}»…"),
+                        crate::trf!(
+                            "Collecting results for “{query}”…",
+                            "Собираем результаты «{query}»…",
+                            query = query
+                        ),
                         JobMode::Shuffle,
                     );
                 }
@@ -77,7 +92,7 @@ impl App {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new("Ничего не найдено").color(theme::MUTED));
+                ui.label(RichText::new(t("Nothing found", "Ничего не найдено")).color(theme::MUTED));
             }
             return;
         }
@@ -103,7 +118,7 @@ impl App {
         if self.search.tracks.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -117,7 +132,7 @@ impl App {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new("Пользователи не найдены").color(theme::MUTED));
+                ui.label(RichText::new(t("No users found", "Пользователи не найдены")).color(theme::MUTED));
             }
             return;
         }
@@ -143,7 +158,7 @@ impl App {
         if self.search.users.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -157,7 +172,7 @@ impl App {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new("Плейлисты не найдены").color(theme::MUTED));
+                ui.label(RichText::new(t("No playlists found", "Плейлисты не найдены")).color(theme::MUTED));
             }
             return;
         }
@@ -183,7 +198,7 @@ impl App {
         if self.search.playlists.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }

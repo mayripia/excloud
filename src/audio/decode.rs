@@ -26,7 +26,7 @@ pub fn decode_file(
     start_ms: u64,
     mut on_audio: impl FnMut(&[f32], u32, usize) -> Control,
 ) -> anyhow::Result<DecodedInfo> {
-    let file = File::open(path).with_context(|| format!("не удалось открыть {}", path.display()))?;
+    let file = File::open(path).with_context(|| crate::i18n::choose(format!("failed to open {}", path.display()), format!("не удалось открыть {}", path.display())))?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
 
     let mut hint = Hint::new();
@@ -38,23 +38,23 @@ pub fn decode_file(
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .context("не удалось распознать аудиоформат")?;
+        .context(crate::i18n::t("could not detect the audio format", "не удалось распознать аудиоформат"))?;
 
     let track = format
         .default_track(TrackType::Audio)
-        .context("в файле нет аудиодорожки")?;
+        .context(crate::i18n::t("the file has no audio track", "в файле нет аудиодорожки"))?;
     let track_id = track.id;
     let params = track
         .codec_params
         .clone()
-        .context("нет параметров кодека")?;
-    let audio_params = params.audio().context("дорожка не аудио")?;
+        .context(crate::i18n::t("no codec parameters", "нет параметров кодека"))?;
+    let audio_params = params.audio().context(crate::i18n::t("the track is not audio", "дорожка не аудио"))?;
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
-        .context("нет декодера для кодека")?;
+        .context(crate::i18n::t("no decoder for this codec", "нет декодера для кодека"))?;
 
     if start_ms > 0 {
-        let time = Time::try_from_secs_f64(start_ms as f64 / 1000.0).context("некорректная позиция")?;
+        let time = Time::try_from_secs_f64(start_ms as f64 / 1000.0).context(crate::i18n::t("invalid position", "некорректная позиция"))?;
         format
             .seek(
                 SeekMode::Accurate,
@@ -63,7 +63,7 @@ pub fn decode_file(
                     track_id: Some(track_id),
                 },
             )
-            .context("перемотка не поддерживается")?;
+            .context(crate::i18n::t("seeking is not supported", "перемотка не поддерживается"))?;
         decoder.reset();
     }
 
@@ -83,7 +83,7 @@ pub fn decode_file(
             {
                 break;
             }
-            Err(err) => return Err(anyhow::Error::new(err)).context("ошибка демуксера"),
+            Err(err) => return Err(anyhow::Error::new(err)).context(crate::i18n::t("demuxer error", "ошибка демуксера")),
         };
         if packet.track_id != track_id {
             continue;
@@ -99,7 +99,7 @@ pub fn decode_file(
                 decoder.reset();
                 continue;
             }
-            Err(err) => return Err(anyhow::Error::new(err)).context("ошибка декодирования"),
+            Err(err) => return Err(anyhow::Error::new(err)).context(crate::i18n::t("decoding error", "ошибка декодирования")),
         };
 
         let spec = buffer.spec();

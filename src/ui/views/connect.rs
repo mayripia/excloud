@@ -2,6 +2,7 @@ use eframe::egui::{self, RichText};
 
 use crate::api::cookies::ImportedCookies;
 use crate::app::App;
+use crate::i18n::t;
 use crate::ui::theme;
 
 impl App {
@@ -12,31 +13,38 @@ impl App {
                 ui.add_space(20.0);
                 ui.vertical(|ui| {
                     ui.set_max_width(620.0);
-                    ui.heading("Подключение к SoundCloud");
+                    ui.heading(t("Connect to SoundCloud", "Подключение к SoundCloud"));
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(
+                        RichText::new(t(
+                            "Sign-in uses cookies from your browser — there is no built-in browser and no password.",
                             "Вход выполняется через cookies из браузера — встроенного браузера и пароля нет.",
-                        )
+                        ))
                         .color(theme::MUTED),
                     );
 
                     ui.add_space(14.0);
-                    ui.label("1. Откройте SoundCloud в браузере и войдите в аккаунт. Лучше в приватном окне.");
-                    if ui.button("Открыть SoundCloud").clicked() {
+                    ui.label(t(
+                        "1. Open SoundCloud in your browser and sign in. A private window is best.",
+                        "1. Откройте SoundCloud в браузере и войдите в аккаунт. Лучше в приватном окне.",
+                    ));
+                    if ui.button(t("Open SoundCloud", "Открыть SoundCloud")).clicked() {
                         open_browser("https://soundcloud.com/");
                     }
 
                     ui.add_space(10.0);
-                    ui.label(
+                    ui.label(t(
+                        "2. F12 → Application tab → Cookies → https://soundcloud.com. \
+                         Copy the oauth_token and oauth_refresh_token values.",
                         "2. F12 → вкладка Application (Хранилище) → Cookies → https://soundcloud.com. \
                          Скопируйте значения oauth_token и oauth_refresh_token.",
-                    );
+                    ));
 
                     ui.add_space(10.0);
-                    ui.label(
+                    ui.label(t(
+                        "3. Paste both cookie values below — the tokens are detected automatically.",
                         "3. Вставьте обе строки cookies в поле ниже — токены определятся автоматически.",
-                    );
+                    ));
                     let paste = ui.add(
                         egui::TextEdit::multiline(&mut self.login.paste)
                             .desired_rows(2)
@@ -79,23 +87,25 @@ impl App {
                             && !self.login.access.trim().is_empty()
                             && !self.login.refresh.trim().is_empty();
                         if ui
-                            .add_enabled(can_connect, egui::Button::new("Подключиться"))
+                            .add_enabled(can_connect, egui::Button::new(t("Connect", "Подключиться")))
                             .clicked()
                         {
                             self.start_login();
                         }
                         if self.login.busy {
                             ui.spinner();
-                            ui.label(RichText::new("Проверяем токен…").color(theme::MUTED));
+                            ui.label(RichText::new(t("Checking the token…", "Проверяем токен…")).color(theme::MUTED));
                         }
                     });
 
                     ui.add_space(14.0);
                     ui.label(
-                        RichText::new(
+                        RichText::new(t(
+                            "Important: oauth_refresh_token is single-use and rotates on every session refresh. \
+                             Sign in from a private window — otherwise your regular browser session may be signed out.",
                             "Важно: oauth_refresh_token одноразовый и ротируется при каждом обновлении сессии. \
                              Поэтому входите в приватном окне — иначе обычная сессия браузера может разлогиниться.",
-                        )
+                        ))
                         .color(theme::MUTED)
                         .small(),
                     );

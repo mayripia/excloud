@@ -1,7 +1,7 @@
 # ex/cloud — lightweight SoundCloud player
 
 A native desktop SoundCloud client for Windows written in Rust. No Electron, no embedded
-browser: a single ~12.8 MB executable, GPU-rendered UI, HLS streaming, a live frequency
+browser: a single ~12.9 MB executable, GPU-rendered UI, HLS streaming, a live frequency
 spectrum and a quiet footprint.
 
 ![ex/cloud home screen with the live spectrum](docs/home.png)
@@ -20,7 +20,7 @@ blue accent — and scales cleanly on high-DPI screens.
 | CPU while listening | ~1.3 % of 20 logical cores | web player asked for sign-in, not measurable anonymously* |
 | CPU idle | ~0.1 % | ~0.8 % (home page) |
 | Startup (warm) | ~293 ms | ~1.4 s to first paint (title), full app later |
-| Distribution | one 12.8 MB exe | browser + account session |
+| Distribution | one 12.9 MB exe | browser + account session |
 
 \* Measured on the same machine (20 logical cores, Windows 11). The browser always needed
 DNS workarounds on this network to reach SoundCloud at all, while ex/cloud resolves through
@@ -31,10 +31,6 @@ DNS-over-HTTPS itself. Details in [Performance](#performance).
 | Sign-in | Search & playback |
 |---|---|
 | ![Connect screen](docs/login.png) | ![Search results with a track playing](docs/search-playing.png) |
-
-Live 72-band spectrum driven by the audio engine:
-
-![Frequency spectrum](docs/spectrum.png)
 
 ## Features
 
@@ -70,9 +66,11 @@ Live 72-band spectrum driven by the audio engine:
 ### Desktop integration
 - Frameless transparent window with a custom rounded shell and traffic-light buttons.
 - Discord Rich Presence: current track and artist.
-- Onest variable font (full Cyrillic), Russian interface.
-- Portable installer: one command puts the exe, config, cache and logs into a single
-  dated folder and creates a Desktop shortcut.
+- Onest variable font (full Cyrillic). Interface in English and Russian, with an **Auto**
+  mode that follows the Windows display language and falls back to English for every
+  locale outside the Russian-speaking group.
+- Single-window setup: copies the app, config, cache and logs into one dated folder and
+  creates a Desktop shortcut just called **excloud**.
 
 ## Performance
 
@@ -95,21 +93,59 @@ be started with explicit host mapping to CloudFront addresses, whereas ex/cloud 
 its own DoH lookups. Treat the table as an order-of-magnitude comparison, not a benchmark
 suite.
 
-Binary size: 12,839,424 bytes (12.8 MB), including the font, icons and the full audio stack.
+Binary size: 12,913,664 bytes (12.9 MB), including the font, icons and the full audio stack.
+
+### Against other open-source SoundCloud clients
+
+Where maintainers publish their own numbers, here is how they compare on the same kind of
+workload (a track playing). Figures marked *published* come from the linked project's
+README, not from this machine — methodologies differ, so read the deltas as orders of
+magnitude.
+
+| Client | Stack | Memory while playing | CPU | Download |
+|---|---|---|---|---|
+| **ex/cloud** (measured above) | Rust + egui/OpenGL | 183.5 MB | 1.32 % | 12.9 MB exe |
+| [MotlySCL](https://github.com/motly-suana/MotlySCL) v1.8.3 (published) | Rust, no Electron | 34.9 MB window open; 3.9 MB minimized to tray | ~0 % | 11.1 MiB exe / 5.4 MiB installer |
+| WebView2 SoundCloud client (published in the MotlySCL README) | WebView2 | 246+ MB (renderer only) | — | — |
+| SoundCloud web player in a browser tab (published in the MotlySCL README) | Chromium | 286 MB | — | — |
+| SoundCloud in Edge (measured above) | Chromium, full browser | 962.4 MB, 18 processes | 0.84 % idle | — |
+| [Soundnode](https://github.com/Soundnode/soundnode-app) | Electron + Node + Angular | no published figures; ships a full Chromium runtime | — | — |
+
+Percentage comparison, relative to **ex/cloud at 183.5 MB while playing**:
+
+- **−81 % RAM** vs SoundCloud in Edge (962.4 → 183.5 MB) and **−77 %** vs the Edge track
+  page (796.6 MB).
+- **−36 % RAM** vs the published browser-tab figure of 286 MB, and **−25 %** vs a
+  WebView2 renderer alone (246 MB).
+- **+426 % (5.3×) more RAM** than MotlySCL's 34.9 MB open window (MotlySCL uses 81 % less
+  than ex/cloud). That is the cost of the GPU-rendered artwork, rounded shell and live
+  72-band spectrum; on a 16 GB machine both native clients are far below the browser.
+- **−87 % idle CPU** vs Edge on the SoundCloud home page (0.11 % vs 0.84 %).
+- **−78 % time to first paint** on a warm start (~0.29 s vs ~1.36 s for Edge to show a
+  title/first UI).
+- **+11 % binary size** vs MotlySCL's 11.1 MiB exe (12.9 MB vs 11.6 MB), and roughly 2.3×
+  the size of its 5.4 MiB compressed installer (ex/cloud ships as one uncompressed
+  executable).
+
+Both native clients land in the tens-to-low-hundreds of megabytes, while any
+browser-based client — including Electron wrappers like Soundnode — pays for a Chromium
+process tree before it plays a single sample.
 
 ## Install
 
-Download the release archive and unpack it anywhere:
+Download **excloud-setup.exe** from the [latest release](https://github.com/mayripia/excloud/releases/latest)
+and run it. No archive to unpack, no command prompt:
 
-1. Run `Install.cmd` (or `excloud.exe --install`).
+1. A small native setup window shows where the app will live and offers **Install**.
 2. The app copies itself to `%LOCALAPPDATA%\excloud\<YYYY-MM-DD>\` with `data`, `config`
    and `cache` subfolders, drops a `portable.flag` marker so all paths stay inside that
-   folder, and creates a Desktop shortcut named **excloud — SoundCloud player**.
-3. Launch from the shortcut. Configuration, caches and logs live next to the exe; delete
-   the dated folder to remove all traces.
+   folder, and creates a Desktop shortcut named simply **excloud** with the app icon.
+3. **Open excloud** launches the installed copy right away; **Close** finishes setup.
+4. To remove every trace later, delete the dated folder and the shortcut.
 
-You can also run `excloud.exe` directly without installing (standard per-user AppData
-paths are used in that case).
+The same executable can also be run directly without installing (standard per-user
+AppData paths are used in that case), and `excloud.exe --install` performs the same
+portable install from a terminal.
 
 Requirements: Windows 10/11 x64.
 
@@ -143,6 +179,7 @@ src/
     views/          feed, home, search, likes, playlists, profile, settings, connect
   browser_cookies.rs cookie string parsing helpers
   config.rs         settings, portable/AppData path discovery
+  i18n.rs           English/Russian strings, Auto mode by system language
   secrets.rs        Windows Credential Manager storage
   discord.rs        Discord Rich Presence
   win/              frameless window, DWM hairline removal, hotkeys

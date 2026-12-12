@@ -50,10 +50,10 @@ pub async fn ensure_file(
 
     let media = fetch_media(net, m3u8_url).await?;
     if media.encrypted {
-        bail!("поток зашифрован (AES-128), пока не поддерживается");
+        bail!(crate::i18n::t("the stream is encrypted (AES-128), not supported yet", "поток зашифрован (AES-128), пока не поддерживается"));
     }
     if media.segments.is_empty() {
-        bail!("в HLS-плейлисте нет сегментов");
+        bail!(crate::i18n::t("the HLS playlist has no segments", "в HLS-плейлисте нет сегментов"));
     }
 
     let tmp = dir.join(format!("{key}.{}.tmp", std::process::id()));
@@ -68,7 +68,7 @@ pub async fn ensure_file(
     } else {
         tokio::fs::rename(&tmp, &path)
             .await
-            .with_context(|| format!("не удалось сохранить {}", path.display()))?;
+            .with_context(|| crate::i18n::choose(format!("failed to save {}", path.display()), format!("не удалось сохранить {}", path.display())))?;
     }
     tokio::fs::write(&marker, b"1").await.ok();
     tracing::info!(key, bytes = file_len(&path), "audio cached");
@@ -86,15 +86,15 @@ async fn write_stream(
 ) -> anyhow::Result<()> {
     let mut file = tokio::fs::File::create(tmp)
         .await
-        .with_context(|| format!("не удалось создать {}", tmp.display()))?;
+        .with_context(|| crate::i18n::choose(format!("failed to create {}", tmp.display()), format!("не удалось создать {}", tmp.display())))?;
     if let Some(init) = &media.init {
-        let bytes = fetch_bytes(net, init).await.context("init-сегмент")?;
+        let bytes = fetch_bytes(net, init).await.context(crate::i18n::t("init segment", "init-сегмент"))?;
         file.write_all(&bytes).await?;
     }
     for (index, segment) in media.segments.iter().enumerate() {
         let bytes = fetch_bytes(net, &segment.url)
             .await
-            .with_context(|| format!("сегмент {index}"))?;
+            .with_context(|| crate::trf!("segment {index}", "сегмент {index}"))?;
         file.write_all(&bytes).await?;
     }
     file.flush().await?;
@@ -109,7 +109,7 @@ async fn fetch_media(net: &Network, m3u8_url: &str) -> anyhow::Result<hls::HlsMe
         let best = media
             .best_variant()
             .cloned()
-            .context("master-плейлист без вариантов")?;
+            .context(crate::i18n::t("master playlist has no variants", "master-плейлист без вариантов"))?;
         let body = fetch_text(net, &best.url).await?;
         media = hls::parse(&body, &best.url)?;
     }
@@ -134,7 +134,7 @@ async fn fetch_bytes(net: &Network, url: &Url) -> anyhow::Result<Vec<u8>> {
                         Err(err) => last_error = Some(anyhow::Error::new(err)),
                     }
                 } else {
-                    let err = anyhow::anyhow!("HTTP {status} для {url}");
+                    let err = anyhow::anyhow!(crate::trf!("HTTP {status} for {url}", "HTTP {status} для {url}"));
                     if status == reqwest::StatusCode::FORBIDDEN
                         || status == reqwest::StatusCode::NOT_FOUND
                     {
@@ -147,7 +147,7 @@ async fn fetch_bytes(net: &Network, url: &Url) -> anyhow::Result<Vec<u8>> {
         }
         tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt + 1))).await;
     }
-    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("не удалось скачать {url}")))
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!(crate::trf!("failed to download {url}", "не удалось скачать {url}"))))
 }
 
 pub fn prune_cache(dir: &Path, max_bytes: u64) {

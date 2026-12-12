@@ -27,10 +27,10 @@ pub fn default_device() -> anyhow::Result<DeviceInfo> {
     let host = cpal::default_host();
     let device = host
         .default_output_device()
-        .ok_or_else(|| anyhow!("не найдено устройство вывода звука"))?;
+        .ok_or_else(|| anyhow!(crate::i18n::t("no audio output device found", "не найдено устройство вывода звука")))?;
     let supported = device
         .default_output_config()
-        .map_err(|err| anyhow!("не удалось получить формат вывода: {err}"))?;
+        .map_err(|err| anyhow!(crate::trf!("failed to query the output format: {err}", "не удалось получить формат вывода: {err}")))?;
     let sample_format = supported.sample_format();
     let config: StreamConfig = supported.config();
     Ok(DeviceInfo {
@@ -50,11 +50,11 @@ pub fn start(info: &DeviceInfo, shared: Arc<Shared>) -> anyhow::Result<cpal::Str
         SampleFormat::I8 => build::<i8>(&info.device, &config, Arc::clone(&shared)),
         SampleFormat::U8 => build::<u8>(&info.device, &config, Arc::clone(&shared)),
         SampleFormat::F64 => build::<f64>(&info.device, &config, Arc::clone(&shared)),
-        other => bail!("неподдерживаемый формат сэмплов {other}"),
+        other => bail!(crate::trf!("unsupported sample format {other}", "неподдерживаемый формат сэмплов {other}")),
     }?;
     stream
         .play()
-        .map_err(|err| anyhow!("не удалось запустить вывод: {err}"))?;
+        .map_err(|err| anyhow!(crate::trf!("failed to start output: {err}", "не удалось запустить вывод: {err}")))?;
     tracing::info!(
         sample_rate = info.sample_rate(),
         channels = info.channels(),
@@ -84,7 +84,7 @@ where
             },
             None,
         )
-        .map_err(|err| anyhow!("не удалось создать аудиопоток: {err}"))?;
+        .map_err(|err| anyhow!(crate::trf!("failed to create the audio stream: {err}", "не удалось создать аудиопоток: {err}")))?;
     Ok(stream)
 }
 

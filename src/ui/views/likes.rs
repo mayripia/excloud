@@ -3,6 +3,7 @@ use eframe::egui::{self, RichText};
 use crate::api::collection::CollectionSource;
 use crate::api::models::{Playlist, TrackRef};
 use crate::app::{App, JobMode, LikesTab};
+use crate::i18n::{choose, t};
 use crate::ui::theme;
 use crate::ui::widgets::{self, PLAYLIST_ROW_HEIGHT, TRACK_ROW_HEIGHT};
 
@@ -12,21 +13,27 @@ impl App {
             self.view_connect(ui);
             return;
         }
-        ui.heading("Лайки");
+        ui.heading(t("Likes", "Лайки"));
         ui.add_space(6.0);
 
         let mut tab = self.likes.tab;
         widgets::segmented(
             ui,
             &mut tab,
-            &[(LikesTab::Tracks, "Треки"), (LikesTab::Playlists, "Плейлисты")],
+            &[
+                (LikesTab::Tracks, t("Tracks", "Треки")),
+                (LikesTab::Playlists, t("Playlists", "Плейлисты")),
+            ],
         );
         self.likes.tab = tab;
 
         let mut job: Option<JobMode> = None;
         ui.horizontal(|ui| {
-            if widgets::accent_button(ui, "Перемешать всё")
-                .on_hover_text("Полная выгрузка всех лайков, затем перемешивание всей коллекции")
+            if widgets::accent_button(ui, t("Shuffle all", "Перемешать всё"))
+                .on_hover_text(t(
+                    "Fetch all likes, then shuffle the whole collection",
+                    "Полная выгрузка всех лайков, затем перемешивание всей коллекции",
+                ))
                 .clicked()
             {
                 job = Some(JobMode::Shuffle);
@@ -40,11 +47,12 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.label(
-                            RichText::new(format!(
+                            RichText::new(crate::trf!(
+                                "Queue: {}{}",
                                 "Очередь: {}{}",
                                 self.queue.len(),
                                 if self.queue.shuffle {
-                                    " · перемешано"
+                                    t(" · shuffled", " · перемешано")
                                 } else {
                                     ""
                                 }
@@ -58,7 +66,10 @@ impl App {
         if let Some(mode) = job {
             self.start_job(
                 CollectionSource::MyLikes,
-                "Собираем все лайки…".to_string(),
+                choose(
+                    "Collecting all likes…".to_string(),
+                    "Собираем все лайки…".to_string(),
+                ),
                 mode,
             );
         }
@@ -81,7 +92,9 @@ impl App {
             if self.likes.tracks.loading {
                 ui.spinner();
             } else if self.likes.tracks.started && self.likes.tracks.error.is_none() {
-                ui.label(RichText::new("Лайков пока нет").color(theme::MUTED));
+                ui.label(
+                    RichText::new(t("No likes yet", "Лайков пока нет")).color(theme::MUTED),
+                );
             }
             return;
         }
@@ -107,7 +120,7 @@ impl App {
         if self.likes.tracks.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }
@@ -123,7 +136,10 @@ impl App {
             if self.likes.playlists.loading {
                 ui.spinner();
             } else if self.likes.playlists.started && self.likes.playlists.error.is_none() {
-                ui.label(RichText::new("Нет лайкнутых плейлистов").color(theme::MUTED));
+                ui.label(
+                    RichText::new(t("No liked playlists", "Нет лайкнутых плейлистов"))
+                        .color(theme::MUTED),
+                );
             }
             return;
         }
@@ -149,7 +165,7 @@ impl App {
         if self.likes.playlists.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Загружаем…").color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
             });
         }
     }

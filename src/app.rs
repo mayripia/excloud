@@ -11,6 +11,7 @@ use crate::api::models::{Playlist, Track, TrackRef, User};
 use crate::api::{Api, ClientIdManager, Session};
 use crate::audio::{Engine, PlayState, Queue, RepeatMode};
 use crate::config::{Paths, Settings};
+use crate::i18n::t;
 use crate::net::Network;
 use crate::net::diagnostics::HostReport;
 use crate::ui::images::ImageCache;
@@ -127,14 +128,14 @@ pub enum Screen {
 impl Screen {
     pub fn label(self) -> &'static str {
         match self {
-            Screen::Home => "Главная",
-            Screen::Feed => "Лента",
-            Screen::Search => "Поиск",
-            Screen::Likes => "Лайки",
-            Screen::Playlists => "Плейлисты",
-            Screen::Profile => "Мой профиль",
-            Screen::Settings => "Настройки",
-            Screen::Connect => "Подключение",
+            Screen::Home => t("Home", "Главная"),
+            Screen::Feed => t("Feed", "Лента"),
+            Screen::Search => t("Search", "Поиск"),
+            Screen::Likes => t("Likes", "Лайки"),
+            Screen::Playlists => t("Playlists", "Плейлисты"),
+            Screen::Profile => t("My profile", "Мой профиль"),
+            Screen::Settings => t("Settings", "Настройки"),
+            Screen::Connect => t("Connect", "Подключение"),
         }
     }
 
@@ -258,11 +259,11 @@ pub enum ProfileTab {
 impl ProfileTab {
     pub fn label(self) -> &'static str {
         match self {
-            ProfileTab::Tracks => "Треки",
-            ProfileTab::Playlists => "Плейлисты",
-            ProfileTab::Likes => "Лайки",
-            ProfileTab::Reposts => "Репосты",
-            ProfileTab::Followings => "Подписки",
+            ProfileTab::Tracks => t("Tracks", "Треки"),
+            ProfileTab::Playlists => t("Playlists", "Плейлисты"),
+            ProfileTab::Likes => t("Likes", "Лайки"),
+            ProfileTab::Reposts => t("Reposts", "Репосты"),
+            ProfileTab::Followings => t("Followings", "Подписки"),
         }
     }
 }
@@ -348,9 +349,9 @@ pub enum SearchTab {
 impl SearchTab {
     pub fn label(self) -> &'static str {
         match self {
-            SearchTab::Tracks => "Треки",
-            SearchTab::Users => "Пользователи",
-            SearchTab::Playlists => "Плейлисты",
+            SearchTab::Tracks => t("Tracks", "Треки"),
+            SearchTab::Users => t("Users", "Пользователи"),
+            SearchTab::Playlists => t("Playlists", "Плейлисты"),
         }
     }
 }
@@ -526,6 +527,7 @@ impl App {
         crate::ui::theme::apply(&cc.egui_ctx);
 
         let settings = Settings::load(&paths);
+        crate::i18n::set(crate::i18n::resolve(settings.ui.language));
         let net = Network::build(&settings.network).expect("network client");
         let client_id = Arc::new(ClientIdManager::new(settings.client_id_cache.clone()));
         let session = Session::new(Arc::clone(&net), Arc::clone(&client_id));
@@ -655,7 +657,7 @@ impl App {
         let access = self.login.access.trim().to_string();
         let refresh = self.login.refresh.trim().to_string();
         if access.is_empty() || refresh.is_empty() {
-            self.login.error = Some("Нужны оба токена: oauth_token и oauth_refresh_token.".into());
+            self.login.error = Some(t("Both tokens are required: oauth_token and oauth_refresh_token.", "Нужны оба токена: oauth_token и oauth_refresh_token.").into());
             return;
         }
         self.login.busy = true;
@@ -685,7 +687,7 @@ impl App {
         self.likes = LikesState::default();
         self.playlists = PlaylistsState::default();
         self.profile = None;
-        self.toast("Вы вышли из аккаунта", false);
+        self.toast(t("Signed out", "Вы вышли из аккаунта"), false);
     }
 
     pub(crate) fn start_diagnostics(&mut self) {
@@ -889,7 +891,7 @@ impl App {
         }
         let title = form.title.trim().to_string();
         if title.is_empty() {
-            form.error = Some("Введите название плейлиста".into());
+            form.error = Some(t("Enter a playlist name", "Введите название плейлиста").into());
             return;
         }
         let description = form.description.trim().to_string();
@@ -954,7 +956,7 @@ impl App {
         }
         let title = edit.title.trim().to_string();
         if title.is_empty() {
-            edit.error = Some("Введите название плейлиста".into());
+            edit.error = Some(t("Enter a playlist name", "Введите название плейлиста").into());
             return;
         }
         let id = edit.id;
@@ -1259,7 +1261,7 @@ impl App {
                 ));
             }
             let mut result: Result<egui::ColorImage, String> =
-                Err("эмодзи недоступен".into());
+                Err(t("emoji unavailable", "эмодзи недоступен").into());
             for url in candidates {
                 let Ok(parsed) = url::Url::parse(&url) else {
                     continue;
@@ -1873,7 +1875,7 @@ impl App {
             }
             UiEvent::Me(Err(err)) => {
                 tracing::warn!("loading /me failed: {err}");
-                self.toast(format!("Профиль не загружен: {err}"), true);
+                self.toast(crate::trf!("Profile failed to load: {err}", "Профиль не загружен: {err}"), true);
             }
             UiEvent::ConnectFinished(Ok(user)) => {
                 self.login.busy = false;
@@ -1886,7 +1888,7 @@ impl App {
                 self.nav_forward.clear();
                 self.screen = Screen::Likes;
                 self.screen_changed_at = Instant::now();
-                self.toast("Аккаунт подключён", false);
+                self.toast(t("Account connected", "Аккаунт подключён"), false);
                 self.bootstrap_likes();
             }
             UiEvent::ConnectFinished(Err(err)) => {
@@ -1933,7 +1935,7 @@ impl App {
                     }
                     Err(err) => {
                         self.playing = None;
-                        self.toast(format!("Не удалось получить поток: {err}"), true);
+                        self.toast(crate::trf!("Could not get the stream: {err}", "Не удалось получить поток: {err}"), true);
                     }
                 }
             }
@@ -2060,13 +2062,13 @@ impl App {
                             let now_following = !profile.following.unwrap_or(false);
                             profile.following = Some(now_following);
                             let message = if now_following {
-                                "Подписка оформлена"
+                                t("Followed", "Подписка оформлена")
                             } else {
-                                "Вы отписались"
+                                t("Unfollowed", "Вы отписались")
                             };
                             self.toast(message, false);
                         }
-                        Err(err) => self.toast(format!("SoundCloud отклонил действие: {err}"), true),
+                        Err(err) => self.toast(crate::trf!("SoundCloud rejected the action: {err}", "SoundCloud отклонил действие: {err}"), true),
                     }
                 }
             }
@@ -2117,11 +2119,11 @@ impl App {
                         self.queue.shuffle = job.mode == JobMode::Shuffle;
                         self.queue.set_items(items);
                         let verb = if job.mode == JobMode::Shuffle {
-                            "перемешано"
+                            t("shuffled", "перемешано")
                         } else {
-                            "в очереди"
+                            t("queued", "в очереди")
                         };
-                        self.toast(format!("{total} треков {verb}"), false);
+                        self.toast(crate::trf!("{total} tracks {verb}", "{total} треков {verb}"), false);
                         let first = self.queue.start().cloned();
                         if let Some(track) = first {
                             self.play_track(track, 0);
@@ -2129,9 +2131,9 @@ impl App {
                     }
                     Err(err) => {
                         if err.contains("cancelled") {
-                            self.toast("Сборка очереди отменена", false);
+                            self.toast(t("Queue build cancelled", "Сборка очереди отменена"), false);
                         } else {
-                            self.toast(format!("Не удалось собрать треки: {err}"), true);
+                            self.toast(crate::trf!("Could not build the queue: {err}", "Не удалось собрать треки: {err}"), true);
                         }
                     }
                 }
@@ -2158,7 +2160,7 @@ impl App {
                             self.likes.tracks.items.insert(0, track);
                         }
                     }
-                    self.toast(format!("Не удалось обновить лайк: {err}"), true);
+                    self.toast(crate::trf!("Could not update the like: {err}", "Не удалось обновить лайк: {err}"), true);
                 }
             },
             UiEvent::PlaylistAddDone {
@@ -2172,7 +2174,7 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.picker = None;
-                        self.toast("Трек добавлен в плейлист", false);
+                        self.toast(t("Track added to the playlist", "Трек добавлен в плейлист"), false);
                         if let Some(detail) = self.playlists.detail.as_mut()
                             && detail.id == playlist_id
                             && let Some(playlist) = detail.playlist.as_mut()
@@ -2209,7 +2211,7 @@ impl App {
                     }
                     Err(err) => {
                         tracing::warn!("add_to_playlist failed: {err}");
-                        self.toast(format!("Не удалось добавить трек: {err}"), true);
+                        self.toast(crate::trf!("Could not add the track: {err}", "Не удалось добавить трек: {err}"), true);
                     }
                 }
             }
@@ -2240,7 +2242,7 @@ impl App {
                     {
                         item.track_count += 1;
                     }
-                    self.toast(format!("Не удалось удалить трек: {err}"), true);
+                    self.toast(crate::trf!("Could not remove the track: {err}", "Не удалось удалить трек: {err}"), true);
                 }
             }
             UiEvent::PlaylistCreated(result) => {
@@ -2250,14 +2252,14 @@ impl App {
                 form.busy = false;
                 match result {
                     Ok(playlist) => {
-                        self.toast(format!("Плейлист «{}» создан", playlist.title), false);
+                        self.toast(crate::trf!("Playlist “{}” created", "Плейлист «{}» создан", playlist.title), false);
                         self.my_playlist_ids.insert(playlist.id);
                         self.playlists.all.reset();
                         self.load_playlists_next();
                         self.open_playlist(playlist.id);
                     }
                     Err(err) => {
-                        form.error = Some(format!("Не удалось создать плейлист: {err}"));
+                        form.error = Some(crate::trf!("Could not create the playlist: {err}", "Не удалось создать плейлист: {err}"));
                         self.playlist_form = Some(form);
                     }
                 }
@@ -2270,14 +2272,14 @@ impl App {
                 match result {
                     Ok(playlist) => {
                         self.playlist_edit = None;
-                        self.toast("Плейлист обновлён", false);
+                        self.toast(t("Playlist updated", "Плейлист обновлён"), false);
                         self.apply_playlist_update(playlist);
                     }
                     Err(err) => {
                         if let Some(edit) = self.playlist_edit.as_mut() {
                             edit.error = Some(err.clone());
                         }
-                        self.toast(format!("Не удалось сохранить плейлист: {err}"), true);
+                        self.toast(crate::trf!("Could not save the playlist: {err}", "Не удалось сохранить плейлист: {err}"), true);
                     }
                 }
             }
@@ -2302,13 +2304,13 @@ impl App {
                         {
                             self.playlists.detail = None;
                         }
-                        self.toast("Плейлист удалён", false);
+                        self.toast(t("Playlist deleted", "Плейлист удалён"), false);
                     }
                     Err(err) => {
                         if let Some(edit) = self.playlist_edit.as_mut() {
                             edit.error = Some(err.clone());
                         }
-                        self.toast(format!("Не удалось удалить плейлист: {err}"), true);
+                        self.toast(crate::trf!("Could not delete the playlist: {err}", "Не удалось удалить плейлист: {err}"), true);
                     }
                 }
             }
@@ -2356,10 +2358,10 @@ impl App {
             }
             UiEvent::CacheCleared(result) => match result {
                 Ok(bytes) => self.toast(
-                    format!("Кэш очищен · {:.1} МБ", bytes as f64 / 1_048_576.0),
+                    crate::trf!("Cache cleared · {:.1} MB", "Кэш очищен · {:.1} МБ", bytes as f64 / 1_048_576.0),
                     false,
                 ),
-                Err(err) => self.toast(format!("Не удалось очистить кэш: {err}"), true),
+                Err(err) => self.toast(crate::trf!("Could not clear the cache: {err}", "Не удалось очистить кэш: {err}"), true),
             },
         }
     }
@@ -2607,13 +2609,13 @@ impl App {
                         let can_back = !self.nav_back.is_empty();
                         let can_forward = !self.nav_forward.is_empty();
                         if nav_arrow(ui, crate::ui::icons::Icon::ChevronLeft, can_back)
-                            .on_hover_text("Назад · кнопка мыши 4")
+                            .on_hover_text(t("Back · mouse button 4", "Назад · кнопка мыши 4"))
                             .clicked()
                         {
                             self.go_back();
                         }
                         if nav_arrow(ui, crate::ui::icons::Icon::ChevronRight, can_forward)
-                            .on_hover_text("Вперёд · кнопка мыши 5")
+                            .on_hover_text(t("Forward · mouse button 5", "Вперёд · кнопка мыши 5"))
                             .clicked()
                         {
                             self.go_forward();
@@ -2656,7 +2658,7 @@ impl App {
                             .vertical_align(egui::Align::Center)
                             .margin(egui::Margin::symmetric(4, 0))
                             .desired_width(170.0)
-                            .hint_text(egui::RichText::new("Поиск").size(12.5).color(theme::MUTED)),
+                            .hint_text(egui::RichText::new(t("Search", "Поиск")).size(12.5).color(theme::MUTED)),
                     );
                     if response.changed() {
                         self.search.last_edit = Instant::now();
@@ -2707,19 +2709,19 @@ impl App {
                         );
                         ui.set_width(ui.available_width());
                         ui.label(
-                            egui::RichText::new("БИБЛИОТЕКА")
+                            egui::RichText::new(t("LIBRARY", "БИБЛИОТЕКА"))
                                 .color(theme::MUTED)
                                 .size(10.0)
                                 .strong(),
                         );
                         ui.add_space(6.0);
                         let items = [
-                            (Screen::Feed, Icon::Feed, "Лента"),
-                            (Screen::Home, Icon::Home, "Главная"),
-                            (Screen::Search, Icon::Search, "Поиск"),
-                            (Screen::Likes, Icon::Heart, "Лайки"),
-                            (Screen::Playlists, Icon::Library, "Плейлисты"),
-                            (Screen::Profile, Icon::User, "Мой профиль"),
+                            (Screen::Feed, Icon::Feed, t("Feed", "Лента")),
+                            (Screen::Home, Icon::Home, t("Home", "Главная")),
+                            (Screen::Search, Icon::Search, t("Search", "Поиск")),
+                            (Screen::Likes, Icon::Heart, t("Likes", "Лайки")),
+                            (Screen::Playlists, Icon::Library, t("Playlists", "Плейлисты")),
+                            (Screen::Profile, Icon::User, t("My profile", "Мой профиль")),
                         ];
                         for (screen, icon, label) in items {
                             ui.add_space(2.0);
@@ -2785,7 +2787,7 @@ impl App {
                                                 if ui
                                                     .add(
                                                         egui::Button::new(
-                                                            egui::RichText::new("Выйти")
+                                                            egui::RichText::new(t("Sign out", "Выйти"))
                                                                 .size(11.0)
                                                                 .color(theme::MUTED),
                                                         )
@@ -2803,10 +2805,10 @@ impl App {
                                 }
                                 None => {
                                     ui.label(
-                                        egui::RichText::new("Гость").color(theme::MUTED).size(12.0),
+                                        egui::RichText::new(t("Guest", "Гость")).color(theme::MUTED).size(12.0),
                                     );
                                     ui.add_space(4.0);
-                                    if widgets::ghost_button(ui, "Подключить аккаунт").clicked() {
+                                    if widgets::ghost_button(ui, t("Connect account", "Подключить аккаунт")).clicked() {
                                         self.go(Screen::Connect);
                                     }
                                 }
@@ -2818,7 +2820,7 @@ impl App {
                                 ui,
                                 self.screen == Screen::Settings,
                                 Icon::Settings,
-                                "Настройки",
+                                t("Settings", "Настройки"),
                             )
                             .clicked()
                             {
@@ -2917,7 +2919,7 @@ impl App {
         }
 
         if self.engine.is_none() {
-            self.toast("Аудиоустройство недоступно", true);
+            self.toast(t("Audio device unavailable", "Аудиоустройство недоступно"), true);
             return;
         }
         if let Some(engine) = &self.engine {
@@ -2948,7 +2950,7 @@ impl App {
 
     fn toggle_playback(&mut self) {
         if self.engine.is_none() {
-            self.toast("Аудиоустройство недоступно", true);
+            self.toast(t("Audio device unavailable", "Аудиоустройство недоступно"), true);
             return;
         }
         let Some(np) = &self.playing else {
@@ -3112,7 +3114,7 @@ impl App {
             return;
         }
         if self.engine.is_none() {
-            self.toast("Аудиоустройство недоступно", true);
+            self.toast(t("Audio device unavailable", "Аудиоустройство недоступно"), true);
             return;
         }
         let track = self
@@ -3145,7 +3147,7 @@ impl App {
                     let message = snap
                         .error
                         .clone()
-                        .unwrap_or_else(|| "Ошибка воспроизведения".into());
+                        .unwrap_or_else(|| t("Playback error", "Ошибка воспроизведения").into());
                     self.toast(message, true);
                 }
             }
@@ -3289,9 +3291,9 @@ impl App {
                                                             },
                                                         )
                                                         .on_hover_text(if liked {
-                                                            "Убрать из любимых"
+                                                            t("Remove from liked", "Убрать из любимых")
                                                         } else {
-                                                            "Добавить в любимые"
+                                                            t("Add to liked", "Добавить в любимые")
                                                         })
                                                         .clicked();
                                                         let plus = widgets::mini_action(
@@ -3299,7 +3301,7 @@ impl App {
                                                             Icon::Plus,
                                                             theme::MUTED,
                                                         )
-                                                        .on_hover_text("Добавить в плейлист");
+                                                        .on_hover_text(t("Add to playlist", "Добавить в плейлист"));
                                                         add_now = plus.clicked();
                                                         add_anchor = plus.rect.left_bottom();
                                                     },
@@ -3338,7 +3340,7 @@ impl App {
                                         ui.set_max_width(text_max);
                                         ui.add_space(10.0);
                                         ui.label(
-                                            egui::RichText::new("Ничего не играет")
+                                            egui::RichText::new(t("Nothing is playing", "Ничего не играет"))
                                                 .strong()
                                                 .size(14.0)
                                                 .color(theme::TEXT),
@@ -3346,7 +3348,7 @@ impl App {
                                         ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(
-                                                    "Выберите трек и нажмите «Перемешать» или «Играть всё»",
+                                                    t("Pick a track and press “Shuffle” or “Play all”", "Выберите трек и нажмите «Перемешать» или «Играть всё»"),
                                                 )
                                                 .color(theme::MUTED)
                                                 .size(11.0),
@@ -3395,9 +3397,9 @@ impl App {
                                     self.toggle_shuffle();
                                 }
                                 shuffle.on_hover_text(if self.queue.shuffle {
-                                    "Перемешивание включено"
+                                    t("Shuffle is on", "Перемешивание включено")
                                 } else {
-                                    "Перемешать очередь"
+                                    t("Shuffle the queue", "Перемешать очередь")
                                 });
                                 if widgets::transport(
                                     ui,
@@ -3405,16 +3407,16 @@ impl App {
                                     current.is_some(),
                                     false,
                                 )
-                                .on_hover_text("Предыдущий трек")
+                                .on_hover_text(t("Previous track", "Предыдущий трек"))
                                 .clicked()
                                 {
                                     self.prev_track();
                                 }
                                 if widgets::transport(ui, play_icon, self.engine.is_some(), true)
                                     .on_hover_text(if play_icon == Icon::Play {
-                                        "Играть"
+                                        t("Play", "Играть")
                                     } else {
-                                        "Пауза"
+                                        t("Pause", "Пауза")
                                     })
                                     .clicked()
                                 {
@@ -3426,7 +3428,7 @@ impl App {
                                     !self.queue.is_empty(),
                                     false,
                                 )
-                                .on_hover_text("Следующий трек")
+                                .on_hover_text(t("Next track", "Следующий трек"))
                                 .clicked()
                                 {
                                     self.next_track();
@@ -3436,9 +3438,9 @@ impl App {
                                     self.cycle_repeat();
                                 }
                                 repeat.on_hover_text(match self.queue.repeat {
-                                    RepeatMode::Off => "Повтор: вся очередь",
-                                    RepeatMode::All => "Повтор: один трек",
-                                    RepeatMode::One => "Повтор выключен",
+                                    RepeatMode::Off => t("Repeat: whole queue", "Повтор: вся очередь"),
+                                    RepeatMode::All => t("Repeat: one track", "Повтор: один трек"),
+                                    RepeatMode::One => t("Repeat is off", "Повтор выключен"),
                                 });
                             },
                         );
@@ -3714,7 +3716,7 @@ impl App {
     fn draw_job_modal(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.job else { return };
         let mut cancel = false;
-        egui::Window::new("Сборка очереди")
+        egui::Window::new(t("Building the queue", "Сборка очереди"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -3724,10 +3726,10 @@ impl App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(format!("Собираем треки… загружено {}", job.loaded));
+                    ui.label(crate::trf!("Collecting tracks… {} loaded", "Собираем треки… загружено {}", job.loaded));
                 });
                 ui.add_space(8.0);
-                if ui.button("Отмена").clicked() {
+                if ui.button(t("Cancel", "Отмена")).clicked() {
                     cancel = true;
                 }
             });
@@ -3766,7 +3768,7 @@ impl App {
                     .x
             })
         };
-        let mut need_w = measure("Добавить в плейлист", 12.5) * 1.08;
+        let mut need_w = measure(t("Add to playlist", "Добавить в плейлист"), 12.5) * 1.08;
         need_w = need_w.max(measure(&track_label, 11.0));
         if let Some(Ok(list)) = &playlists {
             for playlist in list {
@@ -3799,7 +3801,7 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
                         ui.set_width(inner_width);
-                        ui.label(egui::RichText::new("Добавить в плейлист").strong().size(12.5));
+                        ui.label(egui::RichText::new(t("Add to playlist", "Добавить в плейлист")).strong().size(12.5));
                         crate::ui::widgets::rich_text(
                             ui,
                             self,
@@ -3821,7 +3823,7 @@ impl App {
                                 ui.horizontal(|ui| {
                                     ui.spinner();
                                     ui.label(
-                                        egui::RichText::new("Загружаем плейлисты…")
+                                        egui::RichText::new(t("Loading playlists…", "Загружаем плейлисты…"))
                                             .color(theme::MUTED)
                                             .size(11.5),
                                     );
@@ -3833,7 +3835,7 @@ impl App {
                             Some(Ok(list)) if list.is_empty() => {
                                 ui.label(
                                     egui::RichText::new(
-                                        "Плейлистов нет — создайте их во вкладке «Плейлисты»",
+                                        t("No playlists yet — create them in the Playlists tab", "Плейлистов нет — создайте их во вкладке «Плейлисты»"),
                                     )
                                     .color(theme::MUTED)
                                     .size(11.5),
@@ -3932,7 +3934,7 @@ impl App {
                                                 crate::ui::icons::Icon::ChevronDown,
                                                 theme::MUTED,
                                             )
-                                            .on_hover_text("Прокрутить вниз")
+                                            .on_hover_text(t("Scroll down", "Прокрутить вниз"))
                                             .clicked()
                                             {
                                                 arrows += 112.0;
@@ -3942,7 +3944,7 @@ impl App {
                                                 crate::ui::icons::Icon::ChevronUp,
                                                 theme::MUTED,
                                             )
-                                            .on_hover_text("Прокрутить вверх")
+                                            .on_hover_text(t("Scroll up", "Прокрутить вверх"))
                                             .clicked()
                                             {
                                                 arrows -= 112.0;
@@ -3957,7 +3959,7 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(
-                                    egui::RichText::new("Добавляем…")
+                                    egui::RichText::new(t("Adding…", "Добавляем…"))
                                         .color(theme::MUTED)
                                         .size(11.0),
                                 );
@@ -3990,20 +3992,20 @@ impl App {
         let mut submit = false;
         let mut cancel = false;
         let form = self.playlist_form.as_mut().expect("checked above");
-        egui::Window::new("Новый плейлист")
+        egui::Window::new(t("New playlist", "Новый плейлист"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(320.0);
-                ui.label(egui::RichText::new("Название").color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::MUTED).small());
                 ui.add(
                     egui::TextEdit::singleline(&mut form.title)
-                        .hint_text("Мой плейлист")
+                        .hint_text(t("My playlist", "Мой плейлист"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new("Описание").color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::MUTED).small());
                 ui.add(
                     egui::TextEdit::multiline(&mut form.description)
                         .desired_rows(3)
@@ -4015,11 +4017,11 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let label = if form.busy { "Создаём…" } else { "Создать" };
+                    let label = if form.busy { t("Creating…", "Создаём…") } else { t("Create", "Создать") };
                     if ui.add_enabled(!form.busy, egui::Button::new(label)).clicked() {
                         submit = true;
                     }
-                    if ui.button("Отмена").clicked() {
+                    if ui.button(t("Cancel", "Отмена")).clicked() {
                         cancel = true;
                     }
                 });
@@ -4067,9 +4069,9 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(
                         egui::RichText::new(if form.delete_only {
-                            "Удалить плейлист"
+                            t("Delete playlist", "Удалить плейлист")
                         } else {
-                            "Изменить плейлист"
+                            t("Edit playlist", "Изменить плейлист")
                         })
                         .strong()
                         .size(14.5),
@@ -4080,7 +4082,7 @@ impl App {
                             crate::ui::icons::Icon::Close,
                             theme::MUTED,
                         )
-                        .on_hover_text("Закрыть")
+                        .on_hover_text(t("Close", "Закрыть"))
                         .clicked()
                         {
                             cancel = true;
@@ -4091,7 +4093,7 @@ impl App {
                 if form.delete_only {
                     ui.colored_label(
                         theme::ERROR,
-                        format!("Удалить «{}»? Это действие необратимо.", form.title.trim()),
+                        crate::trf!("Delete “{}”? This cannot be undone.", "Удалить «{}»? Это действие необратимо.", form.title.trim()),
                     );
                     if let Some(err) = &form.error {
                         ui.add_space(4.0);
@@ -4100,7 +4102,7 @@ impl App {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         let delete = egui::Button::new(
-                            egui::RichText::new("Да, удалить")
+                            egui::RichText::new(t("Yes, delete", "Да, удалить"))
                                 .color(egui::Color32::WHITE)
                                 .strong(),
                         )
@@ -4109,18 +4111,18 @@ impl App {
                         if ui.add_enabled(!form.busy, delete).clicked() {
                             confirm_delete = true;
                         }
-                        if ui.button("Отмена").clicked() {
+                        if ui.button(t("Cancel", "Отмена")).clicked() {
                             cancel = true;
                         }
                     });
                     return;
                 }
-                ui.label(egui::RichText::new("Название").color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::MUTED).small());
                 ui.add(
                     egui::TextEdit::singleline(&mut form.title).desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new("Описание").color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::MUTED).small());
                 ui.add(
                     egui::TextEdit::multiline(&mut form.description)
                         .desired_rows(3)
@@ -4137,7 +4139,7 @@ impl App {
                         egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.55));
                     ui.checkbox(
                         &mut form.private,
-                        "Приватный плейлист (доступен только по ссылке)",
+                        t("Private playlist (accessible by link only)", "Приватный плейлист (доступен только по ссылке)"),
                     );
                 });
                 if let Some(err) = &form.error {
@@ -4146,11 +4148,11 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let label = if form.busy { "Сохраняем…" } else { "Сохранить" };
+                    let label = if form.busy { t("Saving…", "Сохраняем…") } else { t("Save", "Сохранить") };
                     if ui.add_enabled(!form.busy, egui::Button::new(label)).clicked() {
                         submit = true;
                     }
-                    if ui.button("Отмена").clicked() {
+                    if ui.button(t("Cancel", "Отмена")).clicked() {
                         cancel = true;
                     }
                 });
@@ -4160,11 +4162,11 @@ impl App {
                     ui.add_space(4.0);
                     ui.colored_label(
                         theme::ERROR,
-                        format!("Удалить «{}»? Это действие необратимо.", form.title.trim()),
+                        crate::trf!("Delete “{}”? This cannot be undone.", "Удалить «{}»? Это действие необратимо.", form.title.trim()),
                     );
                     ui.horizontal(|ui| {
                         let delete = egui::Button::new(
-                            egui::RichText::new("Да, удалить")
+                            egui::RichText::new(t("Yes, delete", "Да, удалить"))
                                 .color(egui::Color32::WHITE)
                                 .strong(),
                         )
@@ -4173,7 +4175,7 @@ impl App {
                         if ui.add_enabled(!form.busy, delete).clicked() {
                             confirm_delete = true;
                         }
-                        if ui.button("Не удалять").clicked() {
+                        if ui.button(t("Keep", "Не удалять")).clicked() {
                             form.confirm_delete = false;
                         }
                     });
@@ -4183,7 +4185,7 @@ impl App {
                         .add_enabled(
                             !form.busy,
                             egui::Button::new(
-                                egui::RichText::new("Удалить плейлист").color(theme::ERROR),
+                                egui::RichText::new(t("Delete playlist", "Удалить плейлист")).color(theme::ERROR),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(egui::Stroke::NONE),
@@ -4523,21 +4525,21 @@ async fn validate_tokens(
         .header("Referer", "https://soundcloud.com/")
         .send()
         .await
-        .map_err(|err| format!("сеть недоступна: {err}"))?;
+        .map_err(|err| crate::trf!("network unavailable: {err}", "сеть недоступна: {err}"))?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("токен отклонён (401). Скопируйте oauth_token заново.".into());
+        return Err(t("token rejected (401). Copy oauth_token again.", "токен отклонён (401). Скопируйте oauth_token заново.").into());
     }
     if !status.is_success() {
-        return Err(format!("api-v2 вернул HTTP {status}"));
+        return Err(crate::trf!("api-v2 returned HTTP {status}", "api-v2 вернул HTTP {status}"));
     }
     let user: User = response
         .json()
         .await
-        .map_err(|err| format!("неожиданный ответ /me: {err}"))?;
+        .map_err(|err| crate::trf!("unexpected /me response: {err}", "неожиданный ответ /me: {err}"))?;
     session
         .set_tokens(&token, refresh)
-        .map_err(|err| format!("не удалось сохранить токены: {err}"))?;
+        .map_err(|err| crate::trf!("could not save tokens: {err}", "не удалось сохранить токены: {err}"))?;
     Ok(user)
 }
 
@@ -4564,7 +4566,7 @@ async fn search_fallback(
         }
     }
     if merged.is_empty() {
-        Err(first_err.unwrap_or_else(|| "ничего не найдено".into()))
+        Err(first_err.unwrap_or_else(|| t("nothing found", "ничего не найдено").into()))
     } else {
         Ok((merged, None))
     }
