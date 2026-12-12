@@ -3019,6 +3019,19 @@ impl App {
             self.play_track(track, 0);
             return;
         }
+        let was_playing = self
+            .engine
+            .as_ref()
+            .is_some_and(|engine| engine.snapshot().state == PlayState::Playing);
+        if was_playing {
+            // Pausing freezes the indicator at the frame it had right now; the
+            // row paints the stored frame grey immediately instead of letting
+            // the animation run on through the pause.
+            let now = self.ctx.input(|input| input.time) as f32;
+            self.eq_freeze = Some((np.track.id, crate::ui::widgets::eq_levels(now)));
+        } else {
+            self.eq_freeze = None;
+        }
         if let Some(engine) = &self.engine {
             engine.toggle_pause();
         }
@@ -4276,7 +4289,10 @@ impl eframe::App for App {
         if !self.window_styled {
             self.window_styled = true;
             #[cfg(target_os = "windows")]
-            crate::win::native::apply_window_style();
+            {
+                crate::win::native::apply_window_style();
+                crate::win::native::set_window_icons();
+            }
         }
 
         if ui.ctx().input(|input| input.viewport().close_requested()) {
@@ -4300,6 +4316,7 @@ impl eframe::App for App {
             }
         }
         for action in hotkeys {
+            tracing::debug!("hotkey action {action:?}");
             match action {
                 crate::win::hotkeys::Action::Stop => self.stop_playback(),
                 crate::win::hotkeys::Action::Next => self.next_track(),

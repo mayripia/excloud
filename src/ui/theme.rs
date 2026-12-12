@@ -193,6 +193,8 @@ pub fn apply(ctx: &egui::Context) {
         ..ScrollStyle::floating()
     };
     style.animation_time = 0.18;
+    // Show hover descriptions sooner than the default half second.
+    style.interaction.tooltip_delay = 0.25;
     style.text_styles = [
         (TextStyle::Heading, FontId::proportional(24.0)),
         (TextStyle::Body, FontId::proportional(14.0)),

@@ -251,15 +251,18 @@ fn track_row_inner(
             }
             let (eq_rect, _) =
                 ui.allocate_exact_size(egui::vec2(17.0, 26.0), egui::Sense::hover());
-            if let Some(state) = current {
+            // A frozen frame wins over live playback: stopping or pausing grabs
+            // the current frame and paints it grey in the same frame, so the
+            // animation never keeps running through the audio fade.
+            if let Some(levels) = frozen {
+                paint_bars(ui, eq_rect, levels, theme::MUTED);
+            } else if let Some(state) = current {
                 let (levels, color) = if state == PlayState::Paused {
                     ([6.6, 8.2, 7.3], theme::MUTED)
                 } else {
                     (eq_levels(ui.input(|input| input.time) as f32), theme::ACCENT)
                 };
                 paint_bars(ui, eq_rect, levels, color);
-            } else if let Some(levels) = frozen {
-                paint_bars(ui, eq_rect, levels, theme::ACCENT);
             }
             let heart = mini_slot(
                 ui,
@@ -291,7 +294,7 @@ fn track_row_inner(
                 ui.add_space(4.0);
                 for (i, (short, full)) in meta.iter().enumerate().rev() {
                     let response = ui.label(RichText::new(short).color(theme::MUTED).size(11.5));
-                    bare_tooltip(&response, full.clone());
+                    value_tooltip(&response, full.clone());
                     if i > 0 {
                         ui.label(RichText::new("•").color(theme::MUTED).size(11.5));
                     }
@@ -376,17 +379,22 @@ fn mini_slot(ui: &mut egui::Ui, icon: Option<Icon>, color: egui::Color32) -> egu
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Tooltip drawn as plain text without the popup background.
-fn bare_tooltip(response: &egui::Response, text: String) {
+/// Tooltip styled like the app's rounded buttons, anchored above the value so
+/// it never covers the row beneath the pointer.
+fn value_tooltip(response: &egui::Response, text: String) {
     let mut tooltip = egui::Tooltip::for_enabled(response);
-    tooltip.popup = tooltip.popup.style(|style: &mut egui::Style| {
-        style.visuals.window_fill = egui::Color32::TRANSPARENT;
-        style.visuals.panel_fill = egui::Color32::TRANSPARENT;
-        style.visuals.window_stroke = egui::Stroke::NONE;
-        style.visuals.popup_shadow = egui::epaint::Shadow::NONE;
-    });
-    tooltip.gap(2.0).show(|ui| {
-        ui.label(RichText::new(text).size(11.5).color(theme::MUTED));
+    tooltip.popup = tooltip
+        .popup
+        .align(egui::RectAlign::TOP)
+        .style(|style: &mut egui::Style| {
+            style.visuals.window_fill = theme::PANEL;
+            style.visuals.window_stroke = egui::Stroke::new(1.0, theme::BORDER);
+            style.visuals.menu_corner_radius = egui::CornerRadius::same(theme::RADIUS_CONTROL);
+            style.visuals.popup_shadow = theme::soft_shadow(16);
+            style.spacing.menu_margin = egui::Margin::symmetric(10, 6);
+        });
+    tooltip.gap(6.0).show(|ui| {
+        ui.label(RichText::new(text).size(12.0).color(theme::TEXT));
     });
 }
 
