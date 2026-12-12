@@ -79,6 +79,7 @@ struct FnState {
     last_fire: [Option<std::time::Instant>; 256],
     media_held: [bool; 4],
     media_last: [Option<std::time::Instant>; 4],
+    last_emit: Option<(Action, std::time::Instant)>,
     master: bool,
 }
 
@@ -95,6 +96,16 @@ fn retrigger_ready(last: Option<std::time::Instant>) -> bool {
 
 impl FnState {
     fn emit(&mut self, action: Action) {
+        // One physical press can reach both the Fn scan path and the media-key
+        // path, which used to skip two tracks at once; collapse it.
+        const DUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(90);
+        if let Some((last, at)) = self.last_emit
+            && last == action
+            && at.elapsed() < DUP_WINDOW
+        {
+            return;
+        }
+        self.last_emit = Some((action, std::time::Instant::now()));
         let _ = self.tx.send(action);
         self.ctx.request_repaint();
         crate::win::native::wake_window();
@@ -209,6 +220,7 @@ pub fn start(
             last_fire: [None; 256],
             media_held: [false; 4],
             media_last: [None; 4],
+            last_emit: None,
             master,
         });
     }
@@ -277,6 +289,7 @@ mod tests {
                 last_fire: [None; 256],
                 media_held: [false; 4],
                 media_last: [None; 4],
+                last_emit: None,
                 master: true,
             },
             rx,
@@ -299,10 +312,21 @@ mod tests {
         // Firmware follows the combined event with a plain letter down/up.
         h.state.feed(0x44, 0x20, true);
         h.state.feed(0x44, 0x20, false);
+        std::thread::sleep(std::time::Duration::from_millis(100));
         h.state.feed(0xFF, 0x20, true);
         assert_eq!(actions(&h.rx), vec![Action::Stop]);
         h.state.feed(0xFF, 0x1F, true);
         assert_eq!(actions(&h.rx), vec![Action::Next]);
+    }
+
+    #[test]
+    fn one_press_on_two_paths_fires_once() {
+        let mut h = harness();
+        h.state.feed(0xFF, 0x1F, true);
+        assert_eq!(actions(&h.rx), vec![Action::Next]);
+        // The same physical press also arrives as a media key.
+        h.state.feed_media(0, true);
+        assert!(actions(&h.rx).is_empty());
     }
 
     #[test]
@@ -312,6 +336,7 @@ mod tests {
         for _ in 0..3 {
             h.state.feed(0x44, 0x20, true);
             h.state.feed(0x44, 0x20, false);
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
         assert_eq!(
             actions(&h.rx),

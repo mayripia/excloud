@@ -10,7 +10,9 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     IPersistFile,
 };
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Threading::{
+    INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+};
 use windows::Win32::UI::Shell::{
     IShellLinkW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellLink,
 };
@@ -26,11 +28,37 @@ use crate::i18n::t;
 use crate::ui::theme;
 
 fn install_dir() -> anyhow::Result<PathBuf> {
-    let local = unsafe { GetLocalTime() };
-    let date = format!("{:04}-{:02}-{:02}", local.wYear, local.wMonth, local.wDay);
+    // Upgrading must keep the folder that already holds config, cache and the
+    // resume state; the registry records it from the first install.
+    if let Some(dir) = registered_install_dir() {
+        return Ok(dir);
+    }
     let local_app_data =
         std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow!("LOCALAPPDATA is not set"))?;
-    Ok(PathBuf::from(local_app_data).join("excloud").join(date))
+    Ok(PathBuf::from(local_app_data).join("excloud"))
+}
+
+fn registry_value(name: &str) -> Option<String> {
+    let output = hidden("reg")
+        .args(["query", UNINSTALL_KEY, "/v", name])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().find(|line| line.contains(name))?;
+    let value = line.split("REG_SZ").nth(1)?.trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+fn registered_install_dir() -> Option<PathBuf> {
+    let dir = PathBuf::from(registry_value("InstallLocation")?);
+    dir.is_dir().then_some(dir)
+}
+
+fn installed_version() -> Option<String> {
+    registry_value("DisplayVersion")
 }
 
 pub fn run() -> anyhow::Result<PathBuf> {
@@ -172,10 +200,61 @@ pub fn uninstall_mode() -> bool {
     if std::env::args().any(|arg| arg == "--uninstall") {
         return true;
     }
+    if has_explicit_mode() {
+        return false;
+    }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()))
         .is_some_and(|stem| stem.contains("uninstall"))
+}
+
+pub fn update_mode() -> bool {
+    std::env::args().any(|arg| arg == "--update")
+}
+
+/// Flags always describe what to do; only a bare double-click falls back to
+/// the setup/uninstall filename heuristics.
+fn has_explicit_mode() -> bool {
+    ["--install", "--update", "--setup", "--uninstall", "--yes", "--selftest"]
+        .iter()
+        .any(|flag| std::env::args().any(|arg| arg == *flag))
+}
+
+fn arg_value(flag: &str) -> Option<String> {
+    let mut args = std::env::args();
+    while let Some(arg) = args.next() {
+        if arg == flag {
+            return args.next();
+        }
+    }
+    None
+}
+
+/// Silent in-place upgrade started by the app: wait for the old process to
+/// release its image, install over the same folder and start the new build.
+/// Config, cache and the saved session stay where they are.
+pub fn run_update() -> eframe::Result<()> {
+    if let Some(pid) = arg_value("--from-pid").and_then(|value| value.parse::<u32>().ok()) {
+        wait_for_process(pid);
+    }
+    match run() {
+        Ok(dir) => {
+            let _ = Command::new(dir.join("excloud.exe")).spawn();
+        }
+        Err(err) => report_error(&err),
+    }
+    Ok(())
+}
+
+fn wait_for_process(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            let _ = WaitForSingleObject(handle, INFINITE);
+            let _ = CloseHandle(handle);
+        }
+    }
 }
 
 pub fn run_uninstall() -> eframe::Result<()> {
@@ -282,6 +361,9 @@ pub fn setup_mode() -> bool {
     if std::env::args().any(|arg| arg == "--setup") {
         return true;
     }
+    if has_explicit_mode() {
+        return false;
+    }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.file_stem().map(|stem| stem.to_string_lossy().to_lowercase()))
@@ -341,10 +423,11 @@ fn shell_header(ui: &mut egui::Ui, logo: &Option<egui::TextureHandle>, subtitle:
     let mut close = false;
     ui.horizontal(|ui| {
         if let Some(logo) = logo {
+            // The plate artwork already carries its rounded corners and
+            // transparency; an extra radius here clipped them into fringes.
             ui.add(
-                egui::Image::new(egui::load::SizedTexture::new(logo.id(), egui::vec2(46.0, 46.0)))
-                    .fit_to_exact_size(egui::vec2(46.0, 46.0))
-                    .corner_radius(egui::CornerRadius::same(11)),
+                egui::Image::new(egui::load::SizedTexture::new(logo.id(), egui::vec2(52.0, 52.0)))
+                    .fit_to_exact_size(egui::vec2(52.0, 52.0)),
             );
         }
         ui.add_space(10.0);
@@ -388,6 +471,9 @@ struct SetupApp {
     rx: Option<Receiver<Result<PathBuf, String>>>,
     target: Result<PathBuf, String>,
     logo: Option<egui::TextureHandle>,
+    upgrading: bool,
+    styled: bool,
+    region_for: Option<egui::Vec2>,
 }
 
 impl SetupApp {
@@ -395,11 +481,15 @@ impl SetupApp {
         theme::apply(&cc.egui_ctx);
         crate::i18n::set(crate::i18n::resolve(crate::i18n::Language::Auto));
         let logo = load_logo(&cc.egui_ctx);
+        let upgrading = installed_version().is_some_and(|v| v != env!("CARGO_PKG_VERSION"));
         Self {
             phase: Phase::Ready,
             rx: None,
             target: install_dir().map_err(|err| format!("{err:#}")),
             logo,
+            upgrading,
+            styled: false,
+            region_for: None,
         }
     }
 
@@ -447,16 +537,28 @@ impl SetupApp {
     }
 
     fn body_ready(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new(t("Install ex/cloud", "Установка ex/cloud")).strong().size(23.0));
+        let (heading, blurb, action) = if self.upgrading {
+            (
+                t("Update ex/cloud", "Обновление ex/cloud"),
+                t(
+                    "The new build replaces the app in place; settings, cache and the saved session stay as they are.",
+                    "Новая версия заменит приложение на месте; настройки, кеш и сессия сохранятся.",
+                ),
+                t("Update", "Обновить"),
+            )
+        } else {
+            (
+                t("Install ex/cloud", "Установка ex/cloud"),
+                t(
+                    "Everything stays in a single folder: the app, its config, cache and data.",
+                    "Всё хранится в одной папке: приложение, конфиг, кеш и данные.",
+                ),
+                t("Install", "Установить"),
+            )
+        };
+        ui.label(RichText::new(heading).strong().size(23.0));
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(t(
-                "Everything stays in a single folder: the app, its config, cache and data.",
-                "Всё хранится в одной папке: приложение, конфиг, кеш и данные.",
-            ))
-            .color(theme::MUTED)
-            .size(13.0),
-        );
+        ui.label(RichText::new(blurb).color(theme::MUTED).size(13.0));
 
         ui.add_space(16.0);
         ui.label(RichText::new(t("Install location", "Папка установки")).color(theme::MUTED).size(12.0));
@@ -500,7 +602,7 @@ impl SetupApp {
                 .add_enabled(
                     can_install,
                     egui::Button::new(
-                        RichText::new(t("Install", "Установить"))
+                        RichText::new(action)
                             .color(egui::Color32::WHITE)
                             .strong()
                             .size(13.5),
@@ -534,7 +636,12 @@ impl SetupApp {
 
     fn body_working(&self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new(t("Installing…", "Установка…")).strong().size(21.0));
+        let label = if self.upgrading {
+            t("Updating…", "Обновление…")
+        } else {
+            t("Installing…", "Установка…")
+        };
+        ui.label(RichText::new(label).strong().size(21.0));
         ui.add_space(4.0);
         ui.label(
             RichText::new(t(
@@ -551,14 +658,18 @@ impl SetupApp {
     fn body_done(&mut self, ui: &mut egui::Ui, dir: PathBuf) {
         ui.label(RichText::new(t("Ready!", "Готово!")).strong().size(23.0));
         ui.add_space(3.0);
-        ui.label(
-            RichText::new(t(
+        let blurb = if self.upgrading {
+            t(
+                "ex/cloud has been updated in place. Settings, cache and the session are untouched.",
+                "ex/cloud обновлён на месте. Настройки, кеш и сессия не затронуты.",
+            )
+        } else {
+            t(
                 "ex/cloud is installed. A shortcut “excloud” is on your desktop.",
                 "ex/cloud установлен. Ярлык «excloud» уже на рабочем столе.",
-            ))
-            .color(theme::MUTED)
-            .size(13.0),
-        );
+            )
+        };
+        ui.label(RichText::new(blurb).color(theme::MUTED).size(13.0));
         ui.add_space(12.0);
         egui::Frame::NONE
             .fill(theme::PANEL)
@@ -659,6 +770,10 @@ impl eframe::App for SetupApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.styled {
+            self.styled = true;
+            style_shell_window("ex/cloud setup");
+        }
         self.poll();
         paint_shell(ui);
 
@@ -684,6 +799,11 @@ impl eframe::App for SetupApp {
         if matches!(self.phase, Phase::Working) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
+        let size = ui.ctx().content_rect().size();
+        if self.region_for != Some(size) {
+            clip_shell_border("ex/cloud setup");
+            self.region_for = Some(size);
+        }
     }
 }
 
@@ -701,6 +821,8 @@ struct UninstallApp {
     logo: Option<egui::TextureHandle>,
     armed: bool,
     pending: Vec<PathBuf>,
+    styled: bool,
+    region_for: Option<egui::Vec2>,
 }
 
 impl UninstallApp {
@@ -718,6 +840,8 @@ impl UninstallApp {
             logo: load_logo(&cc.egui_ctx),
             armed: false,
             pending: Vec::new(),
+            styled: false,
+            region_for: None,
         }
     }
 
@@ -974,6 +1098,10 @@ impl eframe::App for UninstallApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.styled {
+            self.styled = true;
+            style_shell_window("ex/cloud uninstaller");
+        }
         self.poll();
         paint_shell(ui);
 
@@ -1002,6 +1130,11 @@ impl eframe::App for UninstallApp {
         if matches!(self.phase, UninstallPhase::Working) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
         }
+        let size = ui.ctx().content_rect().size();
+        if self.region_for != Some(size) {
+            clip_shell_border("ex/cloud uninstaller");
+            self.region_for = Some(size);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1009,8 +1142,23 @@ impl eframe::App for UninstallApp {
     }
 }
 
+/// Setup and uninstall windows get the player's frame treatment: DWM hairline
+/// recoloured to the panel tone, square DWM corners dropped and the outer
+/// pixel clipped away so only the egui shell's rounded corners remain.
+fn style_shell_window(title: &str) {
+    let title = wide(title);
+    let title = PCWSTR(title.as_ptr());
+    crate::win::native::apply_window_style_for(title);
+    crate::win::native::set_window_icons_for(title);
+}
+
+fn clip_shell_border(title: &str) {
+    let title = wide(title);
+    crate::win::native::clip_window_border_for(PCWSTR(title.as_ptr()), 1, false);
+}
+
 fn window_icon() -> Option<egui::IconData> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon-256.png"))
+    let image = image::load_from_memory(include_bytes!("../assets/icon-taskbar.png"))
         .ok()?
         .to_rgba8();
     Some(egui::IconData {

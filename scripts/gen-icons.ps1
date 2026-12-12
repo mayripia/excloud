@@ -101,7 +101,10 @@ function New-Card([int]$size, [single]$margin = 0.0) {
         $markCy = ([Math]::Min($placed.Y, $slashTop) + [Math]::Max($placed.Y + $placed.Height, $slashBottom)) / 2.0
         $cx = 0.9 * $markCx + 30.5 * $k
         $cy = 0.9 * $markCy + 42.8 * $k
-        $s = 0.65
+        # Taskbar renditions keep the same plate but a larger wordmark, so
+        # "ex/" stays readable next to other app icons; desktop sizes keep the
+        # airy reference layout.
+        $s = if ($size -le 32) { 0.8 } else { 0.65 }
         $wm = New-Object System.Drawing.Drawing2D.Matrix ([single]$s), ([single]0), ([single]0), ([single]$s), ([single]($cx - $s * $markCx)), ([single]($cy - $s * $markCy))
         $g.Transform = $wm
     }

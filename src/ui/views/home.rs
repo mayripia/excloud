@@ -215,23 +215,31 @@ impl App {
     }
 
     fn draw_spectrum(&mut self, ui: &mut egui::Ui, width: f32, height: f32, live: bool) {
-        let samples = self
-            .engine
-            .as_ref()
-            .map(|engine| engine.spectrum())
-            .unwrap_or_default();
-        self.update_bands(&samples, live);
+        // Pause/stop snapshots the current frame; it is painted grey in the
+        // same frame and stays put instead of decaying into the idle pattern.
+        let frozen = self.viz_freeze.clone();
+        if frozen.is_none() {
+            let samples = self
+                .engine
+                .as_ref()
+                .map(|engine| engine.spectrum())
+                .unwrap_or_default();
+            self.update_bands(&samples, live);
+        }
 
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         let painter = ui.painter();
-        let bands = &self.home_viz;
+        let bands = frozen.as_deref().unwrap_or(&self.home_viz);
         let decayed = bands.iter().any(|value| *value > 0.02);
         let gap = 2.0;
         let bar_width = ((rect.width() - gap * (bands.len().saturating_sub(1)) as f32)
             / bands.len().max(1) as f32)
             .max(1.5);
         for (index, value) in bands.iter().enumerate() {
-            let (level, color) = if live || decayed {
+            let (level, color) = if frozen.is_some() {
+                let level = value.clamp(0.0, 1.0);
+                (level, theme::MUTED.gamma_multiply(0.30 + 0.45 * level))
+            } else if live || decayed {
                 let level = value.clamp(0.0, 1.0).powf(0.75);
                 (
                     level,
@@ -253,7 +261,7 @@ impl App {
             );
             painter.rect_filled(bar, egui::CornerRadius::same(2), color);
         }
-        if live {
+        if live && frozen.is_none() {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
     }

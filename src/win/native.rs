@@ -45,8 +45,13 @@ unsafe fn extend_frame(hwnd: HWND) -> bool {
 }
 
 pub fn apply_window_style() -> bool {
+    apply_window_style_for(w!("ex/cloud"))
+}
+
+/// Same frame treatment as the main window, for the setup/uninstaller windows.
+pub fn apply_window_style_for(title: PCWSTR) -> bool {
     unsafe {
-        let Ok(hwnd) = FindWindowW(PCWSTR::null(), w!("ex/cloud")) else {
+        let Ok(hwnd) = FindWindowW(PCWSTR::null(), title) else {
             return false;
         };
         let round = DWMWCP_DONOTROUND;
@@ -78,7 +83,13 @@ fn app_window() -> Option<HWND> {
 /// corners come from the background texture's alpha, and a rounded region would
 /// rasterize them into hard steps.
 pub fn clip_window_border(inset: i32, maximized: bool) {
-    let Some(hwnd) = app_window() else {
+    clip_window_border_for(w!("ex/cloud"), inset, maximized);
+}
+
+/// Cuts the DWM hairline for any app window, not just the player.
+pub fn clip_window_border_for(title: PCWSTR, inset: i32, maximized: bool) {
+    let hwnd = unsafe { FindWindowW(PCWSTR::null(), title).ok() };
+    let Some(hwnd) = hwnd else {
         return;
     };
     unsafe {
@@ -145,13 +156,20 @@ pub fn terminate_now() -> bool {
 /// than its neighbours. Loading the matching sizes straight from the embedded
 /// ICO keeps the 16/24/32 px renditions crisp.
 pub fn set_window_icons() {
+    set_window_icons_for(w!("ex/cloud"));
+}
+
+/// Loads the ICO-sized renditions for a window title; also used by the
+/// setup/uninstaller windows so their taskbar button is not downscaled.
+pub fn set_window_icons_for(title: PCWSTR) {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW,
         SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
     };
-    let Some(hwnd) = app_window() else {
+    let hwnd = unsafe { FindWindowW(PCWSTR::null(), title).ok() };
+    let Some(hwnd) = hwnd else {
         return;
     };
     let file = std::env::temp_dir().join(format!("excloud-icon-{}.ico", std::process::id()));

@@ -30,6 +30,9 @@ pub enum UiEvent {
         url: String,
         result: Result<egui::ColorImage, String>,
     },
+    Updates(Result<UpdateInfo, String>),
+    UpdateProgress(f32),
+    UpdateDownloaded(Result<std::path::PathBuf, String>),
     FeedPage(Result<(Vec<TrackRef>, Option<String>), String>),
     LikesPage(Result<(Vec<TrackRef>, Option<String>), String>),
     LikedPlaylistsPage(Result<(Vec<Playlist>, Option<String>), String>),
@@ -460,6 +463,92 @@ pub struct PlaylistEditForm {
     pub opened_at: Instant,
 }
 
+#[derive(Clone, Debug)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct UpdateState {
+    pub checking: bool,
+    pub latest: Option<String>,
+    pub asset_url: Option<String>,
+    pub error: Option<String>,
+    pub progress: Option<f32>,
+}
+
+pub(crate) fn version_tuple(text: &str) -> (u64, u64, u64) {
+    let mut parts = text.trim().trim_start_matches('v').split('.');
+    let mut next = || parts.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
+    (next(), next(), next())
+}
+
+async fn fetch_latest_release(net: &Network) -> anyhow::Result<UpdateInfo> {
+    let response = net
+        .direct
+        .get("https://api.github.com/repos/mayripia/excloud/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "excloud-update")
+        .send()
+        .await?
+        .error_for_status()?;
+    let body: serde_json::Value = response.json().await?;
+    let version = body["tag_name"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("release has no tag"))?
+        .trim_start_matches('v')
+        .to_string();
+    let url = body["assets"]
+        .as_array()
+        .and_then(|assets| {
+            assets
+                .iter()
+                .find(|asset| asset["name"] == "excloud-setup.exe")
+        })
+        .and_then(|asset| asset["browser_download_url"].as_str())
+        .ok_or_else(|| anyhow::anyhow!("release has no installer asset"))?
+        .to_string();
+    Ok(UpdateInfo { version, url })
+}
+
+async fn download_installer(
+    net: &Network,
+    url: &str,
+    tx: &Sender<UiEvent>,
+    ctx: &egui::Context,
+) -> Result<std::path::PathBuf, String> {
+    let response = net
+        .direct
+        .get(url)
+        .header("User-Agent", "excloud-update")
+        .send()
+        .await
+        .map_err(|err| err.to_string())?
+        .error_for_status()
+        .map_err(|err| err.to_string())?;
+    let total = response.content_length();
+    let dir = std::env::temp_dir().join("excloud-update");
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let path = dir.join("excloud-update.exe");
+    let mut file = tokio::fs::File::create(&path)
+        .await
+        .map_err(|err| err.to_string())?;
+    let mut response = response;
+    let mut received = 0u64;
+    while let Some(chunk) = response.chunk().await.map_err(|err| err.to_string())? {
+        tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+            .await
+            .map_err(|err| err.to_string())?;
+        received += chunk.len() as u64;
+        if let Some(total) = total.filter(|total| *total > 0) {
+            let _ = tx.send(UiEvent::UpdateProgress(received as f32 / total as f32));
+            ctx.request_repaint();
+        }
+    }
+    Ok(path)
+}
+
 pub struct App {
     pub(crate) rt: tokio::runtime::Runtime,
     pub(crate) net: Arc<Network>,
@@ -523,6 +612,9 @@ pub struct App {
     pub(crate) about_focus: bool,
     pub(crate) my_playlist_ids: HashSet<u64>,
     pub(crate) home_viz: Vec<f32>,
+    /// Spectrum frame captured on pause/stop; painted grey without decaying.
+    pub(crate) viz_freeze: Option<Vec<f32>>,
+    pub(crate) update: UpdateState,
 }
 
 impl App {
@@ -625,6 +717,8 @@ impl App {
             about_focus: false,
             my_playlist_ids: HashSet::new(),
             home_viz: Vec::new(),
+            viz_freeze: None,
+            update: UpdateState::default(),
         };
         if let Some(resume) = app.settings.playback.resume.clone()
             && app.settings.playback.resume_enabled
@@ -2398,6 +2492,27 @@ impl App {
                     }
                 }
             }
+            UiEvent::Updates(result) => {
+                self.update.checking = false;
+                match result {
+                    Ok(info) => {
+                        self.update.latest = Some(info.version);
+                        self.update.asset_url = Some(info.url);
+                        self.update.error = None;
+                    }
+                    Err(err) => {
+                        self.update.error = Some(err);
+                    }
+                }
+            }
+            UiEvent::UpdateProgress(fraction) => self.update.progress = Some(fraction),
+            UiEvent::UpdateDownloaded(result) => match result {
+                Ok(path) => self.launch_update(path),
+                Err(err) => {
+                    self.update.progress = None;
+                    self.update.error = Some(err);
+                }
+            },
             UiEvent::CacheCleared(result) => match result {
                 Ok(bytes) => self.toast(
                     crate::trf!("Cache cleared · {:.1} MB", "Кэш очищен · {:.1} МБ", bytes as f64 / 1_048_576.0),
@@ -2933,6 +3048,7 @@ impl App {
     fn play_track(&mut self, track: TrackRef, start_ms: u64) {
         self.seek_drag = None;
         self.eq_freeze = None;
+        self.viz_freeze = None;
         self.resume_pos = start_ms;
         self.settings.playback.resume = Some(crate::config::ResumeState {
             track: track.clone(),
@@ -2991,6 +3107,64 @@ impl App {
         });
     }
 
+    pub(crate) fn check_updates(&mut self) {
+        if self.update.checking || self.update.progress.is_some() {
+            return;
+        }
+        self.update = UpdateState {
+            checking: true,
+            ..UpdateState::default()
+        };
+        let net = Arc::clone(&self.net);
+        let tx = self.events_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = fetch_latest_release(&net).await.map_err(|err| format!("{err:#}"));
+            let _ = tx.send(UiEvent::Updates(result));
+            ctx.request_repaint();
+        });
+    }
+
+    pub(crate) fn start_update_download(&mut self) {
+        let Some(url) = self.update.asset_url.clone() else {
+            return;
+        };
+        if self.update.progress.is_some() {
+            return;
+        }
+        self.update.error = None;
+        self.update.progress = Some(0.0);
+        let net = Arc::clone(&self.net);
+        let tx = self.events_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = download_installer(&net, &url, &tx, &ctx).await;
+            let _ = tx.send(UiEvent::UpdateDownloaded(result));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Hands over to the downloaded installer: it waits for this process to
+    /// exit, replaces the exe in the same folder and starts the new build.
+    fn launch_update(&mut self, installer: std::path::PathBuf) {
+        self.persist_resume();
+        self.save_settings();
+        let pid = std::process::id().to_string();
+        let spawned = std::process::Command::new(&installer)
+            .args(["--update", "--from-pid", &pid])
+            .spawn();
+        if let Err(err) = spawned {
+            self.update.progress = None;
+            self.update.error = Some(format!("{err:#}"));
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        if crate::win::native::terminate_now() {
+            return;
+        }
+        std::process::exit(0);
+    }
+
     fn toggle_playback(&mut self) {
         if self.engine.is_none() {
             self.toast(t("Audio device unavailable", "Аудиоустройство недоступно"), true);
@@ -3024,13 +3198,15 @@ impl App {
             .as_ref()
             .is_some_and(|engine| engine.snapshot().state == PlayState::Playing);
         if was_playing {
-            // Pausing freezes the indicator at the frame it had right now; the
-            // row paints the stored frame grey immediately instead of letting
-            // the animation run on through the pause.
+            // Pausing freezes both indicators at the frame they had right now;
+            // the row and the home spectrum paint the stored frame grey in the
+            // same frame instead of letting the animation run on.
             let now = self.ctx.input(|input| input.time) as f32;
             self.eq_freeze = Some((np.track.id, crate::ui::widgets::eq_levels(now)));
+            self.viz_freeze = Some(self.home_viz.clone());
         } else {
             self.eq_freeze = None;
+            self.viz_freeze = None;
         }
         if let Some(engine) = &self.engine {
             engine.toggle_pause();
@@ -3042,6 +3218,7 @@ impl App {
         if let Some(np) = &self.playing {
             let now = self.ctx.input(|input| input.time) as f32;
             self.eq_freeze = Some((np.track.id, crate::ui::widgets::eq_levels(now)));
+            self.viz_freeze = Some(self.home_viz.clone());
         }
         if let Some(engine) = &self.engine {
             engine.stop();
@@ -4283,6 +4460,14 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.persist_resume();
+        self.save_settings();
+        // Closing from the taskbar button (or while minimized) skips the next
+        // ui() frame, so the old terminate path never ran and the destructors
+        // of the audio/GL threads blocked the shutdown. End the process here.
+        #[cfg(target_os = "windows")]
+        if crate::win::native::terminate_now() {
+            return;
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -4309,13 +4494,16 @@ impl eframe::App for App {
             self.handle_event(event);
         }
 
-        let mut hotkeys = Vec::new();
+        // A burst of presses that queued up while the window was in the
+        // background is applied as one action: replaying every stale skip was
+        // what made the player stutter through several tracks at once.
+        let mut last_hotkey = None;
         if let Some(rx) = &self.hotkey_rx {
             while let Ok(action) = rx.try_recv() {
-                hotkeys.push(action);
+                last_hotkey = Some(action);
             }
         }
-        for action in hotkeys {
+        if let Some(action) = last_hotkey {
             tracing::debug!("hotkey action {action:?}");
             match action {
                 crate::win::hotkeys::Action::Stop => self.stop_playback(),

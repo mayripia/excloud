@@ -24,6 +24,7 @@ impl App {
                     self.settings_discord(ui);
                     self.settings_hotkeys(ui);
                     self.settings_system(ui);
+                    self.settings_updates(ui);
                     self.settings_about(ui);
                     ui.add_space(24.0);
                 });
@@ -86,6 +87,11 @@ impl App {
         }
         let status = match self.session.status() {
             SessionStatus::Anonymous => t("Session: guest", "Сессия: гость").to_string(),
+            SessionStatus::Valid { expires_at } if expires_at <= crate::config::unix_now() => t(
+                "Session: access token expired — refreshes automatically",
+                "Сессия: токен истёк — обновится автоматически",
+            )
+            .to_string(),
             SessionStatus::Valid { expires_at } => crate::trf!(
                 "Session: token refreshes {}",
                 "Сессия: токен обновится {}",
@@ -448,6 +454,86 @@ impl App {
                     .small(),
             );
         });
+    }
+
+    fn settings_updates(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(16.0);
+        ui.separator();
+        ui.add_space(10.0);
+        ui.label(RichText::new(t("Updates", "Обновления")).strong());
+        ui.add_space(4.0);
+        let current = env!("CARGO_PKG_VERSION");
+        let latest = self.update.latest.clone();
+        let newer = latest
+            .as_deref()
+            .is_some_and(|version| crate::app::version_tuple(version) > crate::app::version_tuple(current));
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(crate::trf!("Version {}", "Версия {}", current))
+                    .color(theme::MUTED),
+            );
+            if self.update.checking {
+                ui.spinner();
+                ui.label(RichText::new(t("Checking…", "Проверяем…")).color(theme::MUTED));
+            } else if let Some(version) = &latest {
+                let text = if newer {
+                    crate::trf!(
+                        "version {} is available on GitHub",
+                        "на GitHub доступна версия {}",
+                        version
+                    )
+                } else {
+                    t("you are up to date", "у вас последняя версия").to_string()
+                };
+                ui.label(RichText::new(text).color(theme::MUTED));
+            }
+        });
+        if let Some(err) = &self.update.error {
+            ui.label(RichText::new(err.clone()).color(theme::ERROR).small());
+        }
+        if let Some(progress) = self.update.progress {
+            ui.add_space(6.0);
+            ui.add(
+                egui::ProgressBar::new(progress)
+                    .desired_width(320.0)
+                    .animate(progress < 1.0),
+            );
+            ui.label(
+                RichText::new(t(
+                    "The update installs in place and the app restarts by itself; settings, cache and the session are kept.",
+                    "Обновление установится на месте, приложение перезапустится само; настройки, кеш и сессия сохранятся.",
+                ))
+                .color(theme::MUTED)
+                .small(),
+            );
+        } else {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let can_check = !self.update.checking;
+                if ui
+                    .add_enabled(
+                        can_check,
+                        egui::Button::new(t("Check for updates", "Проверить обновления")),
+                    )
+                    .clicked()
+                {
+                    self.check_updates();
+                }
+                if newer
+                    && ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(t("Download and update", "Скачать и обновить"))
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(theme::ACCENT),
+                        )
+                        .clicked()
+                {
+                    self.start_update_download();
+                }
+            });
+        }
     }
 
     fn settings_about(&mut self, ui: &mut egui::Ui) {
