@@ -1,0 +1,640 @@
+use eframe::egui::{self, CornerRadius, RichText, Vec2};
+
+use crate::api::models::{Playlist, TrackRef, User};
+use crate::app::App;
+use crate::ui::emoji;
+use crate::ui::icons::{self, Icon};
+use crate::ui::theme;
+
+pub const TRACK_ROW_HEIGHT: f32 = 52.0;
+pub const PLAYLIST_ROW_HEIGHT: f32 = 52.0;
+pub const USER_ROW_HEIGHT: f32 = 52.0;
+
+fn row_rect(ui: &egui::Ui, height: f32) -> egui::Rect {
+    egui::Rect::from_min_size(
+        ui.next_widget_position(),
+        Vec2::new(ui.available_width(), height),
+    )
+}
+
+fn paint_row(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, hovered: bool) -> bool {
+    let t = ui.ctx().animate_bool_with_time(id, hovered, 0.10);
+    if t > 0.0 {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(2.0, 2.0)),
+            CornerRadius::same(theme::RADIUS_CONTROL),
+            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (24.0 * t).round() as u8),
+        );
+    }
+    hovered
+}
+
+fn row_divider(ui: &egui::Ui, rect: egui::Rect) {
+    ui.painter().hline(
+        rect.x_range().shrink(12.0),
+        rect.bottom() - 0.5,
+        egui::Stroke::new(1.0, theme::BORDER),
+    );
+}
+
+pub fn artwork(app: &mut App, ui: &mut egui::Ui, url: Option<&str>, size: f32, fallback: &str) {
+    let texture = url.and_then(|url| app.texture_for(url));
+    match texture {
+        Some(texture) => {
+            ui.add(
+                egui::Image::new(egui::load::SizedTexture::new(texture.id(), Vec2::splat(size)))
+                    .fit_to_exact_size(Vec2::splat(size))
+                    .corner_radius(CornerRadius::same(9)),
+            );
+        }
+        None => {
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(9), theme::HOVER);
+            let letter = fallback
+                .chars()
+                .find(|c| !c.is_whitespace())
+                .map(|c| c.to_uppercase().to_string());
+            match letter {
+                Some(letter) => {
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        letter,
+                        egui::FontId::proportional(size * 0.4),
+                        theme::MUTED,
+                    );
+                }
+                None => {
+                    let icon_rect = egui::Rect::from_center_size(
+                        rect.center(),
+                        Vec2::splat(size * 0.45),
+                    );
+                    icons::paint(ui, icon_rect, Icon::Library, theme::MUTED);
+                }
+            }
+        }
+    }
+}
+
+/// Draws text where emoji are rendered as inline Apple-style images. Returns
+/// the occupied rectangle so callers can attach their own click sense.
+pub fn rich_text(
+    ui: &mut egui::Ui,
+    app: &mut App,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+    strong: bool,
+    wrap: bool,
+) -> egui::Rect {
+    if !emoji::has_emoji(text) {
+        let mut rich = RichText::new(text).size(size).color(color);
+        if strong {
+            rich = rich.strong();
+        }
+        let label = egui::Label::new(rich);
+        let label = if wrap { label.wrap() } else { label.truncate() };
+        return ui.add(label).rect;
+    }
+    let response = ui
+        .horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(1.0, 1.0);
+            for chunk in emoji::chunks(text) {
+                match chunk.slug {
+                    Some(slug) => {
+                        let side = (size * 1.15).round().max(10.0);
+                        match app.emoji_texture(&slug) {
+                            Some(texture) => {
+                                ui.add(
+                                    egui::Image::new(egui::load::SizedTexture::new(
+                                        texture.id(),
+                                        Vec2::splat(side),
+                                    ))
+                                    .fit_to_exact_size(Vec2::splat(side)),
+                                );
+                            }
+                            None => {
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::splat(side),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    rect.shrink(1.0),
+                                    CornerRadius::same(3),
+                                    emoji::placeholder_color(&slug),
+                                );
+                            }
+                        }
+                    }
+                    None => {
+                        if chunk.text.is_empty() {
+                            continue;
+                        }
+                        let mut rich = RichText::new(chunk.text).size(size).color(color);
+                        if strong {
+                            rich = rich.strong();
+                        }
+                        let label = egui::Label::new(rich);
+                        ui.add(if wrap { label.wrap() } else { label.truncate() });
+                    }
+                }
+            }
+        })
+        .response;
+    response.rect
+}
+
+pub fn track_row(app: &mut App, ui: &mut egui::Ui, track: &TrackRef, index: usize) {
+    track_row_inner(app, ui, track, index, None);
+}
+
+/// Row variant for a playlist the user owns: adds a trash action that
+/// removes just this track from that playlist.
+pub fn playlist_track_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    track: &TrackRef,
+    index: usize,
+    playlist_id: u64,
+) {
+    track_row_inner(app, ui, track, index, Some(playlist_id));
+}
+
+fn track_row_inner(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    track: &TrackRef,
+    index: usize,
+    playlist_id: Option<u64>,
+) {
+    let rect = row_rect(ui, TRACK_ROW_HEIGHT);
+    let row_id = egui::Id::new(("track-row", index, track.id));
+    let hovered = paint_row(ui, rect, row_id.with("hover"), ui.rect_contains_pointer(rect));
+    let row = ui.interact(rect, row_id, egui::Sense::click());
+
+    let liked = app.liked_ids.contains(&track.id);
+    let mut artist_click = false;
+    let mut like_click = false;
+    let mut add_click = false;
+    let mut remove_click = false;
+    let mut anchor = rect.right_top();
+
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.set_height(TRACK_ROW_HEIGHT);
+        artwork(app, ui, track.artwork_url.as_deref(), 40.0, &track.title);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.add_space(4.0);
+            rich_text(ui, app, &track.title, 14.5, theme::TEXT, true, true);
+            let artist = if track.artist.is_empty() {
+                "неизвестный артист".to_string()
+            } else {
+                track.artist.clone()
+            };
+            let artist_rect =
+                rich_text(ui, app, &artist, 12.5, theme::MUTED, false, true);
+            let label = ui.interact(
+                artist_rect,
+                row_id.with("artist"),
+                egui::Sense::click(),
+            );
+            if track.user_id != 0 && label.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                ui.painter().hline(
+                    label.rect.x_range(),
+                    label.rect.bottom() - 1.0,
+                    egui::Stroke::new(1.0, theme::MUTED),
+                );
+            }
+            artist_click = track.user_id != 0 && label.clicked();
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(fmt_duration(track.duration_ms))
+                    .color(theme::MUTED)
+                    .small(),
+            );
+            if !track.playable {
+                ui.label(RichText::new("недоступен").color(theme::ERROR).small());
+            }
+            if hovered || liked {
+                let heart = mini_action(
+                    ui,
+                    if liked { Icon::HeartFilled } else { Icon::Heart },
+                    if liked { theme::ACCENT } else { theme::MUTED },
+                );
+                like_click = heart.clicked();
+            }
+            if hovered {
+                let plus = mini_action(ui, Icon::Plus, theme::MUTED);
+                add_click = plus.clicked();
+                anchor = plus.rect.left_bottom();
+                if playlist_id.is_some() {
+                    remove_click = mini_action(ui, Icon::Trash, theme::MUTED)
+                        .on_hover_text("Убрать трек из плейлиста")
+                        .clicked();
+                }
+            }
+        });
+    });
+
+    if artist_click {
+        app.open_profile(track.user_id);
+    } else if like_click {
+        app.toggle_like(track);
+    } else if remove_click {
+        if let Some(playlist_id) = playlist_id {
+            app.remove_from_playlist(playlist_id, track, index);
+        }
+    } else if add_click {
+        app.open_playlist_picker(track, anchor);
+    } else if row.clicked() {
+        app.play_track_now(track);
+    }
+    row.on_hover_cursor(egui::CursorIcon::PointingHand);
+    row_divider(ui, rect);
+}
+
+pub(crate) fn mini_action(ui: &mut egui::Ui, icon: Icon, color: egui::Color32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::click());
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    if t > 0.0 {
+        ui.painter().circle_filled(
+            rect.center(),
+            13.0 * (0.75 + 0.25 * t),
+            theme::ACCENT.gamma_multiply(0.12 * t),
+        );
+    }
+    let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(13.0));
+    icons::paint(ui, icon_rect, icon, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn playlist_row(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, index: usize) {
+    let rect = row_rect(ui, PLAYLIST_ROW_HEIGHT);
+    let row_id = egui::Id::new(("playlist-row", index, playlist.id));
+    let hovered = ui.rect_contains_pointer(rect);
+    paint_row(ui, rect, row_id.with("hover"), hovered);
+    let row = ui.interact(rect, row_id, egui::Sense::click());
+
+    let mut edit_click = false;
+    let mut delete_click = false;
+    let owned = app.is_playlist_owned(playlist);
+
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.set_height(PLAYLIST_ROW_HEIGHT);
+        let cover = playlist.cover("t200x200");
+        artwork(app, ui, cover.as_deref(), 40.0, &playlist.title);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.add_space(4.0);
+            rich_text(ui, app, &playlist.title, 14.5, theme::TEXT, true, true);
+            let author = playlist
+                .user
+                .as_ref()
+                .map(|user| user.username.clone())
+                .unwrap_or_else(|| "плейлист".to_string());
+            rich_text(ui, app, &author, 12.5, theme::MUTED, false, true);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(format!("{} треков", playlist.track_count))
+                    .color(theme::MUTED)
+                    .small(),
+            );
+            if hovered && owned {
+                ui.add_space(2.0);
+                delete_click = mini_action(ui, Icon::Trash, theme::MUTED)
+                    .on_hover_text("Удалить плейлист")
+                    .clicked();
+                edit_click = mini_action(ui, Icon::Pencil, theme::MUTED)
+                    .on_hover_text("Изменить плейлист")
+                    .clicked();
+            }
+        });
+    });
+
+    if edit_click {
+        app.open_playlist_edit_for(playlist);
+    } else if delete_click {
+        app.ask_delete_playlist(playlist);
+    } else if row.clicked() {
+        app.open_playlist(playlist.id);
+    }
+    row.on_hover_cursor(egui::CursorIcon::PointingHand);
+    row_divider(ui, rect);
+}
+
+pub fn user_row(app: &mut App, ui: &mut egui::Ui, user: &User, index: usize) {
+    let rect = row_rect(ui, USER_ROW_HEIGHT);
+    let row_id = egui::Id::new(("user-row", index, user.id));
+    paint_row(ui, rect, row_id.with("hover"), ui.rect_contains_pointer(rect));
+
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.set_height(USER_ROW_HEIGHT);
+        artwork(app, ui, user.avatar_url.as_deref(), 40.0, &user.username);
+        ui.add_space(8.0);
+        ui.vertical(|ui| {
+            ui.add_space(4.0);
+            let name = if user.username.is_empty() {
+                format!("пользователь {}", user.id)
+            } else {
+                user.username.clone()
+            };
+            rich_text(ui, app, &name, 14.5, theme::TEXT, true, true);
+            ui.label(
+                RichText::new(format!("{} подписчиков", user.followers_count))
+                    .color(theme::MUTED)
+                    .size(12.5),
+            );
+        });
+    });
+
+    let response = ui.interact(rect, row_id, egui::Sense::click());
+    if response.clicked() {
+        app.open_profile(user.id);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    row_divider(ui, rect);
+}
+
+pub fn back_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(148.0, 28.0), egui::Sense::click());
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    if t > 0.0 {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(2.0, 1.0)),
+            CornerRadius::same(9),
+            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (12.0 * t).round() as u8),
+        );
+    }
+    let icon_rect =
+        egui::Rect::from_center_size(egui::pos2(rect.left() + 12.0, rect.center().y), Vec2::splat(13.0));
+    icons::paint(
+        ui,
+        icon_rect,
+        Icon::ChevronLeft,
+        if response.hovered() { theme::TEXT } else { theme::MUTED },
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 24.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        theme::TEXT,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn nav_item(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &str) -> egui::Response {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    // Keep the animation value pinned to 0 while selected, otherwise the
+    // stored hover state decays visibly right after switching sections.
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        !selected && response.hovered(),
+        0.14,
+    );
+    if selected {
+        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::PANEL);
+    } else if t > 0.0 {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(10),
+            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (30.0 * t).round() as u8),
+        );
+    }
+    if selected {
+        ui.painter().rect(
+            rect,
+            CornerRadius::same(10),
+            egui::Color32::TRANSPARENT,
+            egui::Stroke::new(1.0, theme::BORDER),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 19.0, rect.center().y),
+        Vec2::splat(15.0),
+    );
+    icons::paint(
+        ui,
+        icon_rect,
+        icon,
+        if selected { theme::TEXT } else { theme::MUTED },
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.5),
+        theme::TEXT,
+    );
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
+    let a = a.to_array();
+    let b = b.to_array();
+    let mix = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t) as u8;
+    egui::Color32::from_rgba_premultiplied(mix(0), mix(1), mix(2), mix(3))
+}
+
+pub fn segmented<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let mut changed = false;
+    egui::Frame::NONE
+        .fill(egui::Color32::from_rgba_unmultiplied(118, 118, 128, 26))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (value, label) in options {
+                    let selected = *current == *value;
+                    let anim = ui.ctx().animate_bool_with_time(
+                        ui.make_persistent_id(("segmented", *label)),
+                        selected,
+                        0.15,
+                    );
+                    let response = ui.add(
+                        egui::Button::new(
+                            RichText::new(*label)
+                                .size(12.5)
+                                .color(lerp_color(theme::MUTED, theme::TEXT, anim)),
+                        )
+                        .fill(lerp_color(egui::Color32::TRANSPARENT, theme::PANEL, anim))
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(CornerRadius::same(8))
+                        .min_size(egui::vec2(0.0, 24.0)),
+                    );
+                    if response.clicked() && !selected {
+                        *current = *value;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+pub fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).color(egui::Color32::WHITE).strong().size(13.0))
+            .fill(theme::ACCENT)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(CornerRadius::same(10))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn ghost_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(RichText::new(label).size(13.0).color(theme::TEXT))
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .corner_radius(CornerRadius::same(10))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn tinted_button(ui: &mut egui::Ui, label: &str, color: egui::Color32) -> egui::Response {
+    let fill = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 26);
+    let stroke = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 80);
+    ui.add(
+        egui::Button::new(RichText::new(label).size(13.0).color(color).strong())
+            .fill(fill)
+            .stroke(egui::Stroke::new(1.0, stroke))
+            .corner_radius(CornerRadius::same(10))
+            .min_size(egui::vec2(0.0, 30.0)),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn control_toggle(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    active: bool,
+    enabled: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::splat(30.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let t = ui.ctx().animate_bool_with_time(
+        response.id.with("hover"),
+        enabled && response.hovered(),
+        0.12,
+    );
+    if t > 0.0 {
+        ui.painter().circle_filled(
+            rect.center(),
+            14.0 * (0.8 + 0.2 * t),
+            theme::HOVER.gamma_multiply(t),
+        );
+    }
+    let color = if !enabled {
+        theme::MUTED.gamma_multiply(0.55)
+    } else if active {
+        theme::ACCENT
+    } else {
+        theme::MUTED
+    };
+    let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(15.0));
+    icons::paint(ui, icon_rect, icon, color);
+    if active {
+        ui.painter().circle_filled(
+            egui::pos2(rect.center().x, rect.bottom() - 3.5),
+            1.7,
+            theme::ACCENT,
+        );
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+pub fn transport(ui: &mut egui::Ui, icon: Icon, enabled: bool, primary: bool) -> egui::Response {
+    let size = if primary { 40.0 } else { 38.0 };
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::splat(size),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let painter = ui.painter();
+    if primary {
+        painter.circle_filled(
+            rect.center(),
+            size * 0.5,
+            if enabled {
+                theme::ACCENT
+            } else {
+                theme::ACCENT.gamma_multiply(0.32)
+            },
+        );
+    } else {
+        let t = ui.ctx().animate_bool_with_time(
+            response.id.with("hover"),
+            enabled && response.hovered(),
+            0.12,
+        );
+        if t > 0.0 {
+            painter.circle_filled(
+                rect.center(),
+                size * 0.5 * (0.8 + 0.2 * t),
+                theme::HOVER.gamma_multiply(t),
+            );
+        }
+    }
+    let color = if primary {
+        egui::Color32::WHITE
+    } else if enabled {
+        theme::TEXT
+    } else {
+        theme::MUTED
+    };
+    let icon_rect =
+        egui::Rect::from_center_size(rect.center(), Vec2::splat(if primary { 17.0 } else { 19.0 }));
+    icons::paint(ui, icon_rect, icon, color);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+pub fn fmt_duration(ms: u64) -> String {
+    let total = ms / 1000;
+    let (hours, minutes, seconds) = (total / 3600, (total % 3600) / 60, total % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}

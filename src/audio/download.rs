@@ -1,0 +1,192 @@
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use anyhow::{bail, Context};
+use reqwest::Url;
+use tokio::io::AsyncWriteExt;
+
+use super::hls;
+use crate::net::Network;
+
+const ATTEMPTS: u32 = 3;
+const MAX_CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+pub fn cache_key(track_id: u64, preset: &str) -> String {
+    format!("{track_id}-{}", sanitize(preset))
+}
+
+fn sanitize(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+pub async fn ensure_file(
+    net: &Network,
+    cache_dir: &Path,
+    key: &str,
+    m3u8_url: &str,
+) -> anyhow::Result<PathBuf> {
+    let dir = cache_dir.join("audio");
+    tokio::fs::create_dir_all(&dir).await.ok();
+    let path = dir.join(format!("{key}.mp4"));
+    let marker = dir.join(format!("{key}.ok"));
+
+    let have_marker = tokio::fs::metadata(&marker).await.is_ok();
+    let have_data = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if have_marker && have_data {
+        return Ok(path);
+    }
+
+    let media = fetch_media(net, m3u8_url).await?;
+    if media.encrypted {
+        bail!("поток зашифрован (AES-128), пока не поддерживается");
+    }
+    if media.segments.is_empty() {
+        bail!("в HLS-плейлисте нет сегментов");
+    }
+
+    let tmp = dir.join(format!("{key}.{}.tmp", std::process::id()));
+    let result = write_stream(net, &media, &tmp).await;
+    if let Err(err) = result {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(err);
+    }
+
+    if tokio::fs::metadata(&path).await.is_ok() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+    } else {
+        tokio::fs::rename(&tmp, &path)
+            .await
+            .with_context(|| format!("не удалось сохранить {}", path.display()))?;
+    }
+    tokio::fs::write(&marker, b"1").await.ok();
+    tracing::info!(key, bytes = file_len(&path), "audio cached");
+    Ok(path)
+}
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+async fn write_stream(
+    net: &Network,
+    media: &hls::HlsMedia,
+    tmp: &Path,
+) -> anyhow::Result<()> {
+    let mut file = tokio::fs::File::create(tmp)
+        .await
+        .with_context(|| format!("не удалось создать {}", tmp.display()))?;
+    if let Some(init) = &media.init {
+        let bytes = fetch_bytes(net, init).await.context("init-сегмент")?;
+        file.write_all(&bytes).await?;
+    }
+    for (index, segment) in media.segments.iter().enumerate() {
+        let bytes = fetch_bytes(net, &segment.url)
+            .await
+            .with_context(|| format!("сегмент {index}"))?;
+        file.write_all(&bytes).await?;
+    }
+    file.flush().await?;
+    Ok(())
+}
+
+async fn fetch_media(net: &Network, m3u8_url: &str) -> anyhow::Result<hls::HlsMedia> {
+    let url = Url::parse(m3u8_url)?;
+    let body = fetch_text(net, &url).await?;
+    let mut media = hls::parse(&body, &url)?;
+    if media.is_master() {
+        let best = media
+            .best_variant()
+            .cloned()
+            .context("master-плейлист без вариантов")?;
+        let body = fetch_text(net, &best.url).await?;
+        media = hls::parse(&body, &best.url)?;
+    }
+    Ok(media)
+}
+
+async fn fetch_text(net: &Network, url: &Url) -> anyhow::Result<String> {
+    let bytes = fetch_bytes(net, url).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn fetch_bytes(net: &Network, url: &Url) -> anyhow::Result<Vec<u8>> {
+    let mut last_error: Option<anyhow::Error> = None;
+    for attempt in 0..ATTEMPTS {
+        let client = net.client_for(url);
+        match client.get(url.clone()).send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    match resp.bytes().await {
+                        Ok(bytes) => return Ok(bytes.to_vec()),
+                        Err(err) => last_error = Some(anyhow::Error::new(err)),
+                    }
+                } else {
+                    let err = anyhow::anyhow!("HTTP {status} для {url}");
+                    if status == reqwest::StatusCode::FORBIDDEN
+                        || status == reqwest::StatusCode::NOT_FOUND
+                    {
+                        return Err(err);
+                    }
+                    last_error = Some(err);
+                }
+            }
+            Err(err) => last_error = Some(anyhow::Error::new(err)),
+        }
+        tokio::time::sleep(Duration::from_millis(400 * u64::from(attempt + 1))).await;
+    }
+    Err(last_error.unwrap_or_else(|| anyhow::anyhow!("не удалось скачать {url}")))
+}
+
+pub fn prune_cache(dir: &Path, max_bytes: u64) {
+    let dir = dir.join("audio");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_data = path.extension().is_some_and(|e| e == "mp4");
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        total += meta.len();
+        if is_data {
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            files.push((modified, meta.len(), path));
+        }
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(modified, _, _)| *modified);
+    let mut freed = 0u64;
+    for (_, size, path) in files {
+        if total.saturating_sub(freed) <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            let marker = path.with_extension("ok");
+            let _ = std::fs::remove_file(marker);
+            freed += size;
+        }
+    }
+    tracing::info!(freed, "audio cache pruned");
+}
+
+pub fn cache_limit() -> u64 {
+    MAX_CACHE_BYTES
+}

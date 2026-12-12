@@ -1,0 +1,51 @@
+[package]
+name = "scplayer"
+version = "0.1.0"
+edition = "2024"
+description = "Native SoundCloud player for Windows"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+egui = "0.38"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "socks", "json", "gzip", "http2", "charset", "form"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+base64 = "0.22"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "isomp4", "mp3"] }
+cpal = "0.18"
+rubato = "5"
+crossbeam-queue = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+fastrand = "2"
+directories = "6"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    "Win32_System_Console",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
+keyring = { version = "4", default-features = false, features = ["v1"] }
+regex = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+panic = "abort"
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 2
