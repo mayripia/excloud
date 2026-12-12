@@ -48,9 +48,10 @@ scales cleanly on high-DPI screens.
 - In-app queue of up to 50 tracks built from any list or search result.
 
 ### Account & network
-- Session is token-based: paste `oauth_token` and `oauth_refresh_token` copied from the
-  SoundCloud web session (DevTools → Application → Cookies). The password is never
-  handled by the app.
+- Session is token-based: paste the SoundCloud cookies, the DevTools JSON export or just the
+  `oauth_token` / `oauth_refresh_token` values — the app extracts both tokens from whatever
+  you paste, in either field. `oauth_refresh_token` is optional: without it, sign-in keeps
+  working until `oauth_token` expires. The password is never handled by the app.
 - Refresh tokens rotate; the rotated pair is persisted immediately in Windows Credential
   Manager (service `SoundCloudLite`) and access tokens are refreshed automatically before
   expiry.
