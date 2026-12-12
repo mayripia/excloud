@@ -28,6 +28,10 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    if install::uninstall_mode() {
+        return install::run_uninstall();
+    }
+
     if install::setup_mode() {
         return install::run_setup();
     }

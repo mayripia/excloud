@@ -1,36 +1,31 @@
 # ex/cloud — lightweight SoundCloud player
 
 A native desktop SoundCloud client for Windows written in Rust. No Electron, no embedded
-browser: a single ~12.9 MB executable, GPU-rendered UI, HLS streaming, a live frequency
+browser: a single ~13 MB executable, GPU-rendered UI, HLS streaming, a live frequency
 spectrum and a quiet footprint.
 
 ![ex/cloud home screen with the live spectrum](docs/home.png)
 
 ## Why another client?
 
-The SoundCloud web player runs inside a browser tab that easily takes 0.9–1 GB of RAM.
-ex/cloud is a native window built on [egui](https://github.com/emilk/egui) + OpenGL:
-the whole application, decoder and UI included, stays around 180 MB while playing.
-The UI follows an Apple-like light style — rounded shell, hairline borders, soft shadows,
-blue accent — and scales cleanly on high-DPI screens.
-
-| | ex/cloud | SoundCloud in Edge |
-|---|---|---|
-| Memory while listening | ~183 MB | ~962 MB (home page, 18 processes)* |
-| CPU while listening | ~1.3 % of 20 logical cores | web player asked for sign-in, not measurable anonymously* |
-| CPU idle | ~0.1 % | ~0.8 % (home page) |
-| Startup (warm) | ~293 ms | ~1.4 s to first paint (title), full app later |
-| Distribution | one 12.9 MB exe | browser + account session |
-
-\* Measured on the same machine (20 logical cores, Windows 11). The browser always needed
-DNS workarounds on this network to reach SoundCloud at all, while ex/cloud resolves through
-DNS-over-HTTPS itself. Details in [Performance](#performance).
+ex/cloud is a native window built on [egui](https://github.com/emilk/egui) + OpenGL.
+There is no Electron and no embedded browser: a single executable contains the whole
+application, decoder and UI, and stays around 180 MB while playing. The UI follows an
+Apple-like light style — rounded shell, hairline borders, soft shadows, blue accent — and
+scales cleanly on high-DPI screens.
 
 ## Screenshots
 
-| Sign-in | Search & playback |
-|---|---|
-| ![Connect screen](docs/login.png) | ![Search results with a track playing](docs/search-playing.png) |
+<table>
+<tr>
+<th align="center">Sign-in</th>
+<th align="center">Search &amp; playback</th>
+</tr>
+<tr>
+<td><img src="docs/login.png" width="470" alt="Connect screen"></td>
+<td><img src="docs/search-playing.png" width="470" alt="Search results with a track playing"></td>
+</tr>
+</table>
 
 ## Features
 
@@ -71,6 +66,9 @@ DNS-over-HTTPS itself. Details in [Performance](#performance).
   locale outside the Russian-speaking group.
 - Single-window setup: copies the app, config, cache and logs into one dated folder and
   creates a Desktop shortcut just called **excloud**.
+- Uninstaller in the app folder and in Windows Settings → Installed apps. It removes the
+  executable, cache and shortcuts; `config` and `data` stay, so settings and the session
+  survive a reinstall.
 
 ## Performance
 
@@ -83,53 +81,9 @@ startup is time from process launch to a responsive window (warm page cache).
 | ex/cloud, paused | 0.11 % | 183.7 MB |
 | ex/cloud, playing + live spectrum | 1.32 % (peak 1.56 %) | 183.5 MB |
 | ex/cloud, warm start | — | ~164 MB at launch |
-| Edge, SoundCloud home page | 0.84 % (18 processes) | 962.4 MB |
-| Edge, SoundCloud track page behind sign-in modal | 0.27 % (10 processes) | 796.6 MB |
 
-Browser notes: pressing Play on soundcloud.com opened the "Create an account or sign in"
-dialog, so a browser *playback* CPU figure could not be collected without an account.
-The machine also cannot resolve `soundcloud.com` correctly through system DNS; Edge had to
-be started with explicit host mapping to CloudFront addresses, whereas ex/cloud performs
-its own DoH lookups. Treat the table as an order-of-magnitude comparison, not a benchmark
-suite.
-
-Binary size: 12,913,664 bytes (12.9 MB), including the font, icons and the full audio stack.
-
-### Against other open-source SoundCloud clients
-
-Where maintainers publish their own numbers, here is how they compare on the same kind of
-workload (a track playing). Figures marked *published* come from the linked project's
-README, not from this machine — methodologies differ, so read the deltas as orders of
-magnitude.
-
-| Client | Stack | Memory while playing | CPU | Download |
-|---|---|---|---|---|
-| **ex/cloud** (measured above) | Rust + egui/OpenGL | 183.5 MB | 1.32 % | 12.9 MB exe |
-| [MotlySCL](https://github.com/motly-suana/MotlySCL) v1.8.3 (published) | Rust, no Electron | 34.9 MB window open; 3.9 MB minimized to tray | ~0 % | 11.1 MiB exe / 5.4 MiB installer |
-| WebView2 SoundCloud client (published in the MotlySCL README) | WebView2 | 246+ MB (renderer only) | — | — |
-| SoundCloud web player in a browser tab (published in the MotlySCL README) | Chromium | 286 MB | — | — |
-| SoundCloud in Edge (measured above) | Chromium, full browser | 962.4 MB, 18 processes | 0.84 % idle | — |
-| [Soundnode](https://github.com/Soundnode/soundnode-app) | Electron + Node + Angular | no published figures; ships a full Chromium runtime | — | — |
-
-Percentage comparison, relative to **ex/cloud at 183.5 MB while playing**:
-
-- **−81 % RAM** vs SoundCloud in Edge (962.4 → 183.5 MB) and **−77 %** vs the Edge track
-  page (796.6 MB).
-- **−36 % RAM** vs the published browser-tab figure of 286 MB, and **−25 %** vs a
-  WebView2 renderer alone (246 MB).
-- **+426 % (5.3×) more RAM** than MotlySCL's 34.9 MB open window (MotlySCL uses 81 % less
-  than ex/cloud). That is the cost of the GPU-rendered artwork, rounded shell and live
-  72-band spectrum; on a 16 GB machine both native clients are far below the browser.
-- **−87 % idle CPU** vs Edge on the SoundCloud home page (0.11 % vs 0.84 %).
-- **−78 % time to first paint** on a warm start (~0.29 s vs ~1.36 s for Edge to show a
-  title/first UI).
-- **+11 % binary size** vs MotlySCL's 11.1 MiB exe (12.9 MB vs 11.6 MB), and roughly 2.3×
-  the size of its 5.4 MiB compressed installer (ex/cloud ships as one uncompressed
-  executable).
-
-Both native clients land in the tens-to-low-hundreds of megabytes, while any
-browser-based client — including Electron wrappers like Soundnode — pays for a Chromium
-process tree before it plays a single sample.
+Warm start takes ~293 ms from launch to a responsive window. Binary size: 12.96 MB,
+including the font, icons and the full audio stack.
 
 ## Install
 
@@ -141,11 +95,17 @@ and run it. No archive to unpack, no command prompt:
    and `cache` subfolders, drops a `portable.flag` marker so all paths stay inside that
    folder, and creates a Desktop shortcut named simply **excloud** with the app icon.
 3. **Open excloud** launches the installed copy right away; **Close** finishes setup.
-4. To remove every trace later, delete the dated folder and the shortcut.
+
+The dated folder contains `uninstall.exe` (a hard link to the app, so it costs no extra
+space) and the app is listed in Windows Settings → Installed apps as **ex/cloud**.
+Uninstalling from there or from the folder removes the executable, the cache, the logs
+and the shortcuts, but keeps `config` and `data`; delete the dated folder by hand if you
+also want the settings gone.
 
 The same executable can also be run directly without installing (standard per-user
-AppData paths are used in that case), and `excloud.exe --install` performs the same
-portable install from a terminal.
+AppData paths are used in that case), `excloud.exe --install` performs the same portable
+install from a terminal, and `uninstall.exe --yes` runs the uninstaller without showing
+a window.
 
 Requirements: Windows 10/11 x64.
 

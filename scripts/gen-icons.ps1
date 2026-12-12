@@ -9,33 +9,53 @@ $pfc.AddFontFile($fontPath)
 $family = $pfc.Families[0]
 
 $blue = [System.Drawing.Color]::FromArgb(255, 0, 126, 255)
-$ink = [System.Drawing.Color]::FromArgb(255, 20, 21, 25)
-$border = [System.Drawing.Color]::FromArgb(255, 227, 228, 235)
-$top = [System.Drawing.Color]::FromArgb(255, 253, 253, 254)
-$bottom = [System.Drawing.Color]::FromArgb(255, 247, 247, 250)
+$ink = [System.Drawing.Color]::FromArgb(255, 16, 17, 21)
+$border = [System.Drawing.Color]::FromArgb(255, 224, 225, 232)
+$top = [System.Drawing.Color]::FromArgb(255, 254, 254, 255)
+$bottom = [System.Drawing.Color]::FromArgb(255, 246, 246, 249)
 
-# The artwork is drawn at 4x and downsampled once, so every size keeps clean
-# antialiased edges instead of inheriting blur from a small source bitmap.
+# Squircle: superellipse sampled every degree so the curvature runs smoothly
+# along the edges instead of breaking where circular arcs meet the straight
+# sides. Exponent 3.6 reads as a generous, even rounding.
+function New-SquirclePath([single]$w, [single]$h, [double]$n) {
+    $segments = 720
+    $pts = New-Object 'System.Drawing.PointF[]' $segments
+    $cx = $w / 2.0
+    $cy = $h / 2.0
+    for ($i = 0; $i -lt $segments; $i++) {
+        $t = 2.0 * [Math]::PI * $i / $segments
+        $c = [Math]::Cos($t)
+        $s = [Math]::Sin($t)
+        $x = $cx + $cx * [Math]::Sign($c) * [Math]::Pow([Math]::Abs($c), 2.0 / $n)
+        $y = $cy + $cy * [Math]::Sign($s) * [Math]::Pow([Math]::Abs($s), 2.0 / $n)
+        $pts[$i] = New-Object System.Drawing.PointF ([single]$x), ([single]$y)
+    }
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddPolygon($pts)
+    return $path
+}
+
 function New-Card([int]$size) {
-    $ss = 4
-    $big = $size * $ss
+    # Render 16x oversized for small icons and 10x for mid sizes; the single
+    # high-quality downsample keeps strokes crisp at every size.
+    $ss = if ($size -le 64) { 16 } elseif ($size -le 256) { 10 } else { 4 }
+    $big = [int]($size * $ss)
+    $k = $big / 1024.0
+
     $bmp = New-Object System.Drawing.Bitmap $big, $big, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
     $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAlias
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $r = [single]($big * 0.265)
-    $d = 2 * $r
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddArc(0, 0, $d, $d, 180, 90)
-    $path.AddArc($big - $d, 0, $d, $d, 270, 90)
-    $path.AddArc($big - $d, $big - $d, $d, $d, 0, 90)
-    $path.AddArc(0, $big - $d, $d, $d, 90, 90)
-    $path.CloseFigure()
+    $inset = [single]($big * 0.012)
+    $path = New-SquirclePath ([single]($big - 2 * $inset)) ([single]($big - 2 * $inset)) 3.6
+    $m0 = New-Object System.Drawing.Drawing2D.Matrix
+    $m0.Translate($inset, $inset)
+    $path.Transform($m0)
 
     $rect = New-Object System.Drawing.Rectangle 0, 0, $big, $big
     $fill = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect, $top, $bottom, 90.0
@@ -44,44 +64,59 @@ function New-Card([int]$size) {
     $clip = $g.Save()
     $g.SetClip($path)
 
-    # Wordmark geometry matches the original card: "ex" occupies 476x220 and
-    # the slash runs from (672,676) to (800,352) on a 1024px canvas.
-    $k = $big / 1024.0
+    # Wordmark: "ex" left-aligned in the upper-left half, slash rising to the
+    # top-right. Bounds are scaled uniformly so the letterforms keep shape.
+    # At 24 px and below the slash turns into a smudge, so the mark switches
+    # to a larger centered wordmark without it.
+    $tiny = $size -le 24
+    if ($tiny) {
+        $boxW = 760.0; $boxH = 360.0; $left = $big / 2.0 - 380.0 * $k
+        $centerY = $big / 2.0; $strokeW = 30.0
+    } else {
+        $boxW = 580.0; $boxH = 270.0; $left = 120.0 * $k
+        $centerY = 520.0 * $k; $strokeW = 21.0
+    }
+
     $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
     $sf = [System.Drawing.StringFormat]::GenericTypographic
     $gp.AddString('ex', $family, 0, 1000.0, (New-Object System.Drawing.PointF 0, 0), $sf)
     $b = $gp.GetBounds()
+    $scale = [Math]::Min($boxW * $k / $b.Width, $boxH * $k / $b.Height)
+    $scale = [single]$scale
     $m = New-Object System.Drawing.Drawing2D.Matrix
-    $m.Scale([single](476.0 * $k / $b.Width), [single](220.0 * $k / $b.Height))
+    $m.Scale($scale, $scale)
     $gp.Transform($m)
     $b2 = $gp.GetBounds()
     $m2 = New-Object System.Drawing.Drawing2D.Matrix
-    $m2.Translate([single](160 * $k - $b2.X), [single](416 * $k - $b2.Y))
+    $m2.Translate([single]($left - $b2.X), [single]($centerY - $b2.Y - $b2.Height / 2))
     $gp.Transform($m2)
 
     $blueBrush = New-Object System.Drawing.SolidBrush $blue
     $g.FillPath($blueBrush, $gp)
-    $thick = New-Object System.Drawing.Pen $blueBrush, ([single](9.0 * $k))
+    $thick = New-Object System.Drawing.Pen $blueBrush, ([single]($strokeW * $k))
     $thick.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     $g.DrawPath($thick, $gp)
 
-    $slashPen = New-Object System.Drawing.Pen $ink, ([single](64.0 * $k))
-    $slashPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Flat
-    $slashPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Flat
-    $g.DrawLine(
-        $slashPen,
-        (New-Object System.Drawing.PointF ([single](672 * $k)), ([single](676 * $k))),
-        (New-Object System.Drawing.PointF ([single](800 * $k)), ([single](352 * $k)))
-    )
+    if (-not $tiny) {
+        $slashPen = New-Object System.Drawing.Pen $ink, ([single](78.0 * $k))
+        $slashPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Flat
+        $slashPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Flat
+        $g.DrawLine(
+            $slashPen,
+            (New-Object System.Drawing.PointF ([single](760 * $k)), ([single](704 * $k))),
+            (New-Object System.Drawing.PointF ([single](912 * $k)), ([single](312 * $k)))
+        )
+        $slashPen.Dispose()
+    }
 
     $g.Restore($clip)
 
-    $borderWidth = [single]([Math]::Max(1.0, $big * 0.0055))
+    $borderWidth = [single]([Math]::Max(1.0, $big * 0.0045))
     $borderPen = New-Object System.Drawing.Pen $border, $borderWidth
     $borderPen.Alignment = [System.Drawing.Drawing2D.PenAlignment]::Inset
     $g.DrawPath($borderPen, $path)
 
-    $fill.Dispose(); $blueBrush.Dispose(); $thick.Dispose(); $slashPen.Dispose()
+    $fill.Dispose(); $blueBrush.Dispose(); $thick.Dispose()
     $borderPen.Dispose(); $path.Dispose(); $gp.Dispose(); $g.Dispose()
 
     $out = New-Object System.Drawing.Bitmap $size, $size, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -107,7 +142,7 @@ foreach ($size in 1024, 256, 32) {
     Write-Output "wrote $out"
 }
 
-$sizes = 256, 128, 64, 48, 32, 24, 16
+$sizes = 256, 128, 96, 64, 48, 32, 24, 16
 $images = @()
 foreach ($size in $sizes) {
     $bmp = New-Card $size
