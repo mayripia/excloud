@@ -69,7 +69,7 @@ fn main() -> eframe::Result<()> {
 }
 
 fn load_icon() -> Option<egui::IconData> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon-256.png"))
+    let image = image::load_from_memory(include_bytes!("../assets/icon-taskbar.png"))
         .ok()?
         .to_rgba8();
     Some(egui::IconData {

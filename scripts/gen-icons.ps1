@@ -29,7 +29,7 @@ function New-CardPath([single]$big, [single]$marginFactor) {
     return $path
 }
 
-function New-Card([int]$size) {
+function New-Card([int]$size, [single]$margin = 0.0) {
     # Render oversized and downsample once; that keeps edges crisp at every
     # size without relying on the ICO reader's interpolation.
     $ss = if ($size -le 64) { 16 } elseif ($size -le 256) { 10 } else { 4 }
@@ -48,7 +48,13 @@ function New-Card([int]$size) {
     # At taskbar sizes the standard 9% margin leaves the plate visibly smaller
     # than neighbouring app icons, so those entries (24/32/16) fill more of the
     # canvas. Explorer-desktop sizes keep the airy reference margin.
-    $marginFactor = if ($size -le 32) { 0.045 } else { 0.09 }
+    $marginFactor = if ($margin -gt 0) {
+        $margin
+    } elseif ($size -le 32) {
+        0.045
+    } else {
+        0.09
+    }
     $path = New-CardPath ([single]$big) ([single]$marginFactor)
     $fill = New-Object System.Drawing.SolidBrush $card
     $g.FillPath($fill, $path)
@@ -146,6 +152,15 @@ foreach ($size in 1024, 256, 32) {
     $bmp.Dispose()
     Write-Output "wrote $out"
 }
+
+# Window/taskbar icon: a tighter 4.5% margin so Windows' scaled-down taskbar
+# rendering matches the visual size of neighbouring apps. The desktop shortcut
+# keeps using the airy 9% plate above.
+$bmp = New-Card 256 ([single]0.045)
+$out = Join-Path $assets 'icon-taskbar.png'
+$bmp.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+Write-Output "wrote $out"
 
 $sizes = 256, 128, 96, 64, 48, 32, 24, 16
 $images = @()
