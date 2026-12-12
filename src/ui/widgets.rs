@@ -2,6 +2,7 @@ use eframe::egui::{self, CornerRadius, RichText, Vec2};
 
 use crate::api::models::{Playlist, TrackRef, User};
 use crate::app::App;
+use crate::audio::PlayState;
 use crate::i18n::t;
 use crate::ui::emoji;
 use crate::ui::icons::{self, Icon};
@@ -175,6 +176,14 @@ fn track_row_inner(
     let row = ui.interact(rect, row_id, egui::Sense::click());
 
     let liked = app.liked_ids.contains(&track.id);
+    let current = app.playing.as_ref().and_then(|np| {
+        (np.track.id == track.id).then(|| {
+            app.engine
+                .as_ref()
+                .map(|engine| engine.snapshot().state)
+                .unwrap_or(PlayState::Buffering)
+        })
+    });
     let mut artist_click = false;
     let mut like_click = false;
     let mut add_click = false;
@@ -188,7 +197,15 @@ fn track_row_inner(
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.add_space(4.0);
-            rich_text(ui, app, &track.title, 14.5, theme::TEXT, true, true);
+            rich_text(
+                ui,
+                app,
+                &track.title,
+                14.5,
+                if current.is_some() { theme::ACCENT } else { theme::TEXT },
+                true,
+                true,
+            );
             let artist = if track.artist.is_empty() {
                 t("unknown artist", "неизвестный артист").to_string()
             } else {
@@ -221,6 +238,10 @@ fn track_row_inner(
             if !track.playable {
                 ui.label(RichText::new(t("unavailable", "недоступен")).color(theme::ERROR).small());
             }
+            if let Some(state) = current {
+                ui.add_space(4.0);
+                playing_bars(ui, state);
+            }
             if hovered || liked {
                 let heart = mini_action(
                     ui,
@@ -239,6 +260,11 @@ fn track_row_inner(
                         .clicked();
                 }
             }
+            if let Some((short, full)) = track_meta(track) {
+                ui.add_space(4.0);
+                ui.label(RichText::new(short).color(theme::MUTED).size(11.5))
+                    .on_hover_text(full);
+            }
         });
     });
 
@@ -253,10 +279,102 @@ fn track_row_inner(
     } else if add_click {
         app.open_playlist_picker(track, anchor);
     } else if row.clicked() {
-        app.play_track_now(track);
+        if current.is_some() {
+            app.stop_playback();
+        } else {
+            app.play_track_now(track);
+        }
     }
     row.on_hover_cursor(egui::CursorIcon::PointingHand);
     row_divider(ui, rect);
+}
+
+/// A tiny three-bar equalizer marking the track that is currently loaded:
+/// animated while playing, frozen and muted while paused.
+fn playing_bars(ui: &mut egui::Ui, state: PlayState) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(15.0, 14.0), egui::Sense::hover());
+    let paused = state == PlayState::Paused;
+    let color = if paused { theme::MUTED } else { theme::ACCENT };
+    let time = ui.input(|input| input.time) as f32;
+    let painter = ui.painter();
+    for i in 0..3 {
+        let wave = if paused {
+            0.45
+        } else {
+            0.5 + 0.5 * (time * 2.8 + i as f32 * 1.9).sin()
+        };
+        let h = 3.5 + 10.5 * wave * [0.65, 1.0, 0.8][i];
+        let x = rect.left() + i as f32 * 4.9;
+        painter.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(x, rect.center().y - h / 2.0),
+                egui::pos2(x + 3.0, rect.center().y + h / 2.0),
+            ),
+            CornerRadius::same(1),
+            color,
+        );
+    }
+}
+
+/// Plays, likes and release date in a compact muted line; the tooltip spells
+/// the numbers out in full.
+fn track_meta(track: &TrackRef) -> Option<(String, String)> {
+    let date = track.released.as_deref().and_then(release_label);
+    let mut short = Vec::new();
+    let mut full = Vec::new();
+    if let Some(plays) = track.plays {
+        short.push(compact_count(plays));
+        full.push(crate::trf!("{} plays", "{} прослушиваний", plays));
+    }
+    if let Some(likes) = track.likes {
+        short.push(compact_count(likes));
+        full.push(crate::trf!("{} likes", "{} лайков", likes));
+    }
+    if let Some(date) = date {
+        short.push(date.clone());
+        full.push(crate::trf!("released {}", "релиз {}", date));
+    }
+    if short.is_empty() {
+        None
+    } else {
+        Some((short.join(" · "), full.join(" · ")))
+    }
+}
+
+fn compact_count(n: u64) -> String {
+    fn short(v: f64) -> String {
+        let s = format!("{v:.1}");
+        s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+    }
+    if n >= 1_000_000 {
+        format!("{}M", short(n as f64 / 1_000_000.0))
+    } else if n >= 1_000 {
+        format!("{}K", short(n as f64 / 1_000.0))
+    } else {
+        n.to_string()
+    }
+}
+
+fn release_label(raw: &str) -> Option<String> {
+    let date = raw.get(..10)?;
+    let mut parts = date.split('-');
+    let year: i32 = parts.next()?.parse().ok()?;
+    let month: usize = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || day == 0 {
+        return None;
+    }
+    const EN: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    const RU: [&str; 12] = [
+        "янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек",
+    ];
+    Some(if crate::i18n::is_ru() {
+        format!("{day} {} {year}", RU[month - 1])
+    } else {
+        format!("{} {day}, {year}", EN[month - 1])
+    })
 }
 
 pub(crate) fn mini_action(ui: &mut egui::Ui, icon: Icon, color: egui::Color32) -> egui::Response {
@@ -641,5 +759,40 @@ pub fn fmt_duration(ms: u64) -> String {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
         format!("{minutes}:{seconds:02}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_counts_keep_numbers_short() {
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1500), "1.5K");
+        assert_eq!(compact_count(24_000), "24K");
+        assert_eq!(compact_count(2_000_000), "2M");
+    }
+
+    #[test]
+    fn release_label_reads_iso_dates() {
+        let label = release_label("2024-03-11T10:20:30Z").expect("parsed");
+        assert!(label.contains("2024") && label.contains("11"), "{label}");
+        assert!(release_label("not-a-date").is_none());
+        assert!(release_label("2024-13-01T00:00:00Z").is_none());
+    }
+
+    #[test]
+    fn track_meta_skips_missing_fields() {
+        let track = TrackRef {
+            plays: Some(1234),
+            likes: None,
+            released: None,
+            ..Default::default()
+        };
+        let (short, full) = track_meta(&track).unwrap();
+        assert_eq!(short, "1.2K");
+        assert!(full.contains("1234"));
+        assert!(track_meta(&TrackRef::default()).is_none());
     }
 }

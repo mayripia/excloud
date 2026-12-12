@@ -33,6 +33,8 @@ pub struct Track {
     pub likes_count: Option<u64>,
     pub playback_count: Option<u64>,
     pub created_at: Option<String>,
+    pub display_date: Option<String>,
+    pub release_date: Option<String>,
     pub track_authorization: Option<String>,
     pub user: Option<User>,
     pub media: Option<Media>,
@@ -107,6 +109,13 @@ impl Track {
             permalink_url: self.permalink_url.clone(),
             user_id: self.user.as_ref().map(|u| u.id).unwrap_or(0),
             playable: self.is_playable(),
+            plays: self.playback_count,
+            likes: self.likes_count,
+            released: self
+                .release_date
+                .clone()
+                .or_else(|| self.display_date.clone())
+                .or_else(|| self.created_at.clone()),
         }
     }
 }
@@ -121,6 +130,9 @@ pub struct TrackRef {
     pub permalink_url: String,
     pub user_id: u64,
     pub playable: bool,
+    pub plays: Option<u64>,
+    pub likes: Option<u64>,
+    pub released: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

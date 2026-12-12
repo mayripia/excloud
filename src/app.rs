@@ -2982,7 +2982,7 @@ impl App {
         self.persist_resume();
     }
 
-    fn stop_playback(&mut self) {
+    pub(crate) fn stop_playback(&mut self) {
         if let Some(engine) = &self.engine {
             engine.stop();
         }
