@@ -61,10 +61,6 @@ function New-Card([int]$size) {
     } else {
         $boxW = 580.0; $boxH = 270.0; $left = 120.0 * $k
         $centerY = 520.0 * $k; $strokeW = 21.0
-        # Shrink the mark 10% around the plate centre so the white margins
-        # stay even (matches the airiness of the reference icon).
-        $wm = New-Object System.Drawing.Drawing2D.Matrix 0.9, 0, 0, 0.9, ([single](30.5 * $k)), ([single](42.8 * $k))
-        $g.Transform = $wm
     }
 
     $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
@@ -79,6 +75,27 @@ function New-Card([int]$size) {
     $m2 = New-Object System.Drawing.Drawing2D.Matrix
     $m2.Translate([single]($left - $b2.X), [single]($centerY - $b2.Y - $b2.Height / 2))
     $gp.Transform($m2)
+
+    if (-not $tiny) {
+        # The mark is laid out big, then scaled to 0.6 of the v4 size (the
+        # inner "ex/" letters 1/1.5 smaller, per request) around its own
+        # centre, keeping exactly the position the v4 layout produced. Pen
+        # widths scale with the matrix, so the stroke stays even.
+        $placed = $gp.GetBounds()
+        $half = 39.0 * $k
+        $nx = 0.9324; $ny = 0.3616
+        $slashLeft = 760.0 * $k - $half * $nx
+        $slashRight = 912.0 * $k + $half * $nx
+        $slashTop = 312.0 * $k - $half * $ny
+        $slashBottom = 704.0 * $k + $half * $ny
+        $markCx = ([Math]::Min($placed.X, $slashLeft) + [Math]::Max($placed.X + $placed.Width, $slashRight)) / 2.0
+        $markCy = ([Math]::Min($placed.Y, $slashTop) + [Math]::Max($placed.Y + $placed.Height, $slashBottom)) / 2.0
+        $cx = 0.9 * $markCx + 30.5 * $k
+        $cy = 0.9 * $markCy + 42.8 * $k
+        $s = 0.6
+        $wm = New-Object System.Drawing.Drawing2D.Matrix ([single]$s), ([single]0), ([single]0), ([single]$s), ([single]($cx - $s * $markCx)), ([single]($cy - $s * $markCy))
+        $g.Transform = $wm
+    }
 
     $blueBrush = New-Object System.Drawing.SolidBrush $blue
     $g.FillPath($blueBrush, $gp)
