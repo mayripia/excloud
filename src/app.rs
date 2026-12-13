@@ -10,7 +10,7 @@ use crate::api::collection::CollectionSource;
 use crate::api::models::{Playlist, Track, TrackRef, User};
 use crate::api::{Api, ClientIdManager, Session};
 use crate::audio::{Engine, PlayState, Queue, RepeatMode};
-use crate::config::{Paths, Settings};
+use crate::config::{Paths, Settings, Theme};
 use crate::i18n::t;
 use crate::net::Network;
 use crate::net::diagnostics::HostReport;
@@ -88,6 +88,14 @@ pub enum UiEvent {
     ShuffleProgress(usize),
     ShuffleDone(Result<Vec<TrackRef>, String>),
     LikedIds(Vec<u64>),
+    FollowingsIds(Vec<u64>),
+    SiteSync {
+        likes: Vec<u64>,
+        followings: Vec<u64>,
+        playlists: Vec<Playlist>,
+        me: User,
+        manual: bool,
+    },
     LikeDone {
         track: TrackRef,
         like: bool,
@@ -399,6 +407,7 @@ pub struct JobState {
     pub cancel: Arc<AtomicBool>,
     pub busy: bool,
     pub mode: JobMode,
+    pub opened_at: Instant,
 }
 
 #[derive(Default)]
@@ -415,6 +424,21 @@ pub struct Toast {
     pub error: bool,
     pub at: Instant,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    Tray,
+    Quit,
+    Minimize,
+}
+
+pub struct ClosingAnim {
+    pub at: Instant,
+    pub action: CloseAction,
+}
+
+/// Duration of the window fade out/in, in seconds.
+const WINDOW_FADE: f32 = 0.24;
 
 pub(crate) struct NowPlaying {
     pub track: TrackRef,
@@ -569,12 +593,20 @@ pub struct App {
     pub(crate) autostart: Option<bool>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) images: ImageCache,
-    /// Physical size of the rounded shell texture and its handle. Only built
-    /// and drawn while the window is restored and its size has settled.
-    pub(crate) bg: Option<(egui::Vec2, egui::TextureHandle)>,
+    /// Physical size of the settled rounded shell texture, the theme blend it
+    /// was baked with, and the handle itself. Only built and drawn while the
+    /// window is restored, settled and not crossfading.
+    pub(crate) bg: Option<(egui::Vec2, f32, egui::TextureHandle)>,
+    /// Quarter-window-wide corner strip (four SDF patches in a row) baked at
+    /// full resolution for the theme crossfade: the corners stay as crisp as
+    /// in the settled theme instead of being upscaled from a downsampled bake.
+    pub(crate) bg_corners: Option<(egui::Vec2, f32, egui::TextureHandle)>,
     /// Small stretched copy of the shell gradient used while the rounded shell
-    /// is not wanted (fullscreen, resize animations).
+    /// is not wanted (fullscreen, resize animations) and as the interior fill
+    /// during the theme crossfade.
     pub(crate) bg_gradient: Option<egui::TextureHandle>,
+    /// Set while the sign-out confirmation popup is open.
+    pub(crate) sign_out_ask: Option<Instant>,
     pub(crate) bg_last_size: Option<egui::Vec2>,
     /// Consecutive frames without a client-size change.
     pub(crate) bg_still_frames: u8,
@@ -615,13 +647,181 @@ pub struct App {
     /// Spectrum frame captured on pause/stop; painted grey without decaying.
     pub(crate) viz_freeze: Option<Vec<f32>>,
     pub(crate) update: UpdateState,
+    pub(crate) theme_anim: f32,
+    /// Window fade-out in progress; carries where it ends (tray or exit).
+    pub(crate) closing: Option<ClosingAnim>,
+    pub(crate) hidden: bool,
+    pub(crate) showing_at: Option<Instant>,
+    pub(crate) volume_hint_at: Instant,
+    pub(crate) volume_before_mute: f32,
+    pub(crate) following_ids: HashSet<u64>,
+    pub(crate) followings_bootstrapped: bool,
+    pub(crate) last_sync: Instant,
+    pub(crate) sync_running: bool,
+    pub(crate) site_synced_once: bool,
+    pub(crate) tray_rx: Option<std::sync::mpsc::Receiver<crate::win::tray::Command>>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
-        crate::ui::theme::apply(&cc.egui_ctx);
+    fn drain_tray(&mut self, ctx: &egui::Context) {
+        let mut commands = Vec::new();
+        if let Some(rx) = &self.tray_rx {
+            while let Ok(command) = rx.try_recv() {
+                commands.push(command);
+            }
+        }
+        for command in commands {
+            match command {
+                crate::win::tray::Command::Open => {
+                    if self.hidden {
+                        self.hidden = false;
+                        #[cfg(target_os = "windows")]
+                        crate::win::native::leave_tray();
+                        self.showing_at = Some(Instant::now());
+                        ctx.request_repaint();
+                    }
+                }
+                crate::win::tray::Command::Quit => {
+                    self.persist_resume();
+                    self.save_settings();
+                    #[cfg(target_os = "windows")]
+                    if crate::win::native::terminate_now() {
+                        return;
+                    }
+                    std::process::exit(0);
+                }
+            }
+        }
+    }
 
+    /// Advances the fade-out/fade-in of the whole window. The window keeps
+    /// rendering while fading so the layered alpha eases smoothly.
+    fn step_window_fade(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_os = "windows"))]
+        let _ = ctx;
+        if let Some(closing) = &self.closing {
+            let t = (closing.at.elapsed().as_secs_f32() / WINDOW_FADE).clamp(0.0, 1.0);
+            #[cfg(target_os = "windows")]
+            crate::win::native::set_window_alpha(((1.0 - t) * 255.0).round() as u8);
+            ctx.request_repaint();
+            if t >= 1.0 {
+                let action = closing.action;
+                self.closing = None;
+                match action {
+                    CloseAction::Tray => {
+                        self.hidden = true;
+                        self.showing_at = None;
+                        #[cfg(target_os = "windows")]
+                        crate::win::native::enter_tray();
+                    }
+                    CloseAction::Quit => {
+                        self.persist_resume();
+                        self.save_settings();
+                        #[cfg(target_os = "windows")]
+                        if crate::win::native::terminate_now() {
+                            return;
+                        }
+                        std::process::exit(0);
+                    }
+                    CloseAction::Minimize => {
+                        #[cfg(target_os = "windows")]
+                        {
+                            if crate::win::native::minimize() {
+                                crate::win::native::set_window_alpha(255);
+                            } else {
+                                crate::win::native::set_window_alpha(255);
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    }
+                }
+            }
+        } else if let Some(at) = self.showing_at {
+            let t = crate::ui::theme::smoothstep(
+                (at.elapsed().as_secs_f32() / WINDOW_FADE).clamp(0.0, 1.0),
+            );
+            #[cfg(target_os = "windows")]
+            crate::win::native::set_window_alpha((t * 255.0).round() as u8);
+            ctx.request_repaint();
+            if t >= 1.0 {
+                self.showing_at = None;
+            }
+        }
+    }
+
+    fn traffic_lights(&mut self, ui: &mut egui::Ui) {
+        let colors = [
+            egui::Color32::from_rgb(255, 95, 86),
+            egui::Color32::from_rgb(255, 189, 46),
+            egui::Color32::from_rgb(39, 201, 63),
+        ];
+        // Laid out in a right-to-left scope, so the first allocated button
+        // lands on the right. Close and maximize are swapped compared to
+        // macOS: the green button sits on the left, the red one on the right.
+        for (index, color) in colors.into_iter().enumerate() {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let hover = ui.ctx().animate_bool_with_time(
+                egui::Id::new(("traffic-light", index)),
+                response.hovered(),
+                0.14,
+            );
+            let center = rect.center();
+            let pressed = response.is_pointer_button_down_on();
+            let radius = 7.0 + 0.6 * hover - 0.8 * pressed as u8 as f32;
+            ui.painter().circle_filled(
+                center,
+                radius.max(5.5),
+                color.gamma_multiply(0.94 + 0.06 * hover),
+            );
+            if hover > 0.01 {
+                let glyph =
+                    egui::Stroke::new(1.25, egui::Color32::from_black_alpha((190.0 * hover) as u8));
+                let scale = 0.55 + 0.45 * hover;
+                let p = |x: f32, y: f32| center + egui::vec2(x, y) * scale;
+                match index {
+                    0 => {
+                        ui.painter().line_segment([p(-2.5, -2.5), p(2.5, 2.5)], glyph);
+                        ui.painter().line_segment([p(2.5, -2.5), p(-2.5, 2.5)], glyph);
+                    }
+                    1 => {
+                        ui.painter().line_segment([p(-2.7, 0.0), p(2.7, 0.0)], glyph);
+                    }
+                    _ => {
+                        ui.painter().line_segment([p(-2.8, 2.8), p(2.8, -2.8)], glyph);
+                        ui.painter().line_segment([p(2.8, -2.8), p(0.9, -2.8)], glyph);
+                        ui.painter().line_segment([p(2.8, -2.8), p(2.8, -0.9)], glyph);
+                        ui.painter().line_segment([p(-2.8, 2.8), p(-0.9, 2.8)], glyph);
+                        ui.painter().line_segment([p(-2.8, 2.8), p(-2.8, 0.9)], glyph);
+                    }
+                }
+            }
+            if response.clicked() {
+                match index {
+                    0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
+                    1 => {
+                        if self.closing.is_none() {
+                            self.closing = Some(ClosingAnim {
+                                at: Instant::now(),
+                                action: CloseAction::Minimize,
+                            });
+                        }
+                    }
+                    _ => toggle_maximized(ui.ctx()),
+                }
+            }
+            ui.add_space(3.0);
+        }
+    }
+
+    pub fn new(cc: &eframe::CreationContext<'_>, paths: Paths) -> Self {
         let settings = Settings::load(&paths);
+        let theme_anim = crate::ui::theme::initial_blend(settings.ui.theme);
+        crate::ui::theme::set_blend(theme_anim);
+        crate::ui::theme::apply(&cc.egui_ctx);
         crate::i18n::set(crate::i18n::resolve(settings.ui.language));
         let net = Network::build(&settings.network).expect("network client");
         let client_id = Arc::new(ClientIdManager::new(settings.client_id_cache.clone()));
@@ -643,8 +843,9 @@ impl App {
             Arc::clone(&net),
             paths.cache_dir.clone(),
             rt.handle().clone(),
-            settings.playback.volume,
+            crate::audio::volume_gain(settings.playback.volume),
             settings.playback.cache_mb * 1024 * 1024,
+            settings.playback.start_after_segments,
         )
         .map_err(|err| {
             tracing::warn!("audio engine unavailable: {err:#}");
@@ -659,9 +860,10 @@ impl App {
             settings.hotkeys.enabled,
         );
         if let Some(engine) = &engine {
-            engine.set_volume(settings.playback.volume);
+            engine.set_volume(crate::audio::volume_gain(settings.playback.volume));
         }
 
+        let initial_volume = settings.playback.volume;
         let mut app = Self {
             rt,
             net,
@@ -683,7 +885,9 @@ impl App {
             toasts: Vec::new(),
             images: ImageCache::default(),
             bg: None,
+            bg_corners: None,
             bg_gradient: None,
+            sign_out_ask: None,
             bg_last_size: None,
             bg_still_frames: 0,
             region_for: None,
@@ -719,6 +923,22 @@ impl App {
             home_viz: Vec::new(),
             viz_freeze: None,
             update: UpdateState::default(),
+            theme_anim,
+            closing: None,
+            hidden: false,
+            showing_at: None,
+            volume_hint_at: Instant::now() - Duration::from_secs(10),
+            volume_before_mute: if initial_volume > 0.0 {
+                initial_volume
+            } else {
+                0.6
+            },
+            following_ids: HashSet::new(),
+            followings_bootstrapped: false,
+            last_sync: Instant::now(),
+            sync_running: false,
+            site_synced_once: false,
+            tray_rx: Some(crate::win::tray::spawn()),
         };
         if let Some(resume) = app.settings.playback.resume.clone()
             && app.settings.playback.resume_enabled
@@ -888,6 +1108,221 @@ impl App {
             let _ = tx.send(UiEvent::LikedIds(ids));
             ctx.request_repaint();
         });
+    }
+
+    fn bootstrap_followings(&mut self) {
+        if self.followings_bootstrapped || !self.session.is_logged_in() {
+            return;
+        }
+        let Some(me) = self.me.as_ref() else {
+            return;
+        };
+        let user_id = me.id;
+        self.followings_bootstrapped = true;
+        let api = Arc::clone(&self.api);
+        let tx = self.events_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let mut ids = Vec::new();
+            let mut next: Option<String> = None;
+            loop {
+                match api.user_followings_page(user_id, next.as_deref()).await {
+                    Ok((page, more)) => {
+                        ids.extend(page.into_iter().map(|user| user.id));
+                        next = more;
+                        if next.is_none() || ids.len() >= 5000 {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!("following ids: {err}");
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(UiEvent::FollowingsIds(ids));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Lightweight reconciliation with soundcloud.com: pulls the first page of
+    /// likes, followings and playlists and merges anything the user did on the
+    /// website into the open views. Runs on focus and periodically.
+    pub(crate) fn start_site_sync(&mut self, manual: bool) {
+        if self.sync_running || !self.session.is_logged_in() {
+            return;
+        }
+        let Some(me) = self.me.clone() else {
+            return;
+        };
+        self.sync_running = true;
+        self.last_sync = Instant::now();
+        let api = Arc::clone(&self.api);
+        let tx = self.events_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let likes = api
+                .my_like_ids_page(None)
+                .await
+                .map(|(page, _)| page)
+                .unwrap_or_default();
+            let followings = api
+                .user_followings_page(me.id, None)
+                .await
+                .map(|(page, _)| page.into_iter().map(|user| user.id).collect())
+                .unwrap_or_default();
+            let playlists = api
+                .my_playlists_page(None)
+                .await
+                .map(|(page, _)| page)
+                .unwrap_or_default();
+            let fresh_me = api.me().await.unwrap_or(me);
+            let _ = tx.send(UiEvent::SiteSync {
+                likes,
+                followings,
+                playlists,
+                me: fresh_me,
+                manual,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn apply_site_sync(
+        &mut self,
+        likes: Vec<u64>,
+        followings: Vec<u64>,
+        playlists: Vec<Playlist>,
+        me: User,
+        manual: bool,
+    ) {
+        self.sync_running = false;
+        self.last_sync = Instant::now();
+
+        let mut new_likes = 0usize;
+        for id in likes {
+            if self.liked_ids.insert(id) {
+                new_likes += 1;
+            }
+        }
+        let mut new_follows = 0usize;
+        for id in followings {
+            if self.following_ids.insert(id) {
+                new_follows += 1;
+            }
+        }
+        let first_ids: HashSet<u64> = playlists.iter().map(|playlist| playlist.id).collect();
+        let new_playlists = first_ids
+            .iter()
+            .filter(|id| !self.my_playlist_ids.contains(id))
+            .count();
+        self.my_playlist_ids.extend(first_ids.iter().copied());
+
+        let detail_reload = self.playlists.detail.as_ref().is_some_and(|detail| {
+            playlists
+                .iter()
+                .find(|playlist| playlist.id == detail.id)
+                .zip(detail.playlist.as_ref())
+                .is_some_and(|(fresh, old)| {
+                    fresh.track_count != old.track_count || fresh.title != old.title
+                })
+        });
+
+        if new_likes > 0 {
+            if self.screen == Screen::Likes && self.likes.tab == LikesTab::Tracks {
+                self.likes.tracks.reset();
+                self.load_likes_next();
+            }
+            if self
+                .profile
+                .as_ref()
+                .is_some_and(|profile| profile.user_id == me.id && profile.tab == ProfileTab::Likes)
+            {
+                if let Some(profile) = self.profile.as_mut() {
+                    profile.likes.reset();
+                }
+                self.load_profile_tab_next(ProfileTab::Likes);
+            }
+        }
+        if new_follows > 0
+            && self
+                .profile
+                .as_ref()
+                .is_some_and(|profile| profile.user_id == me.id && profile.tab == ProfileTab::Followings)
+        {
+            if let Some(profile) = self.profile.as_mut() {
+                profile.followings.reset();
+            }
+            self.load_profile_tab_next(ProfileTab::Followings);
+        }
+        if new_playlists > 0 || detail_reload {
+            if self.screen == Screen::Playlists && self.playlists.detail.is_none() && new_playlists > 0 {
+                self.playlists.all.reset();
+                self.load_playlists_next();
+            }
+            if detail_reload && let Some(detail) = self.playlists.detail.as_ref() {
+                self.load_playlist_detail(detail.id);
+            }
+            if new_playlists > 0
+                && self.profile.as_ref().is_some_and(|profile| {
+                    profile.user_id == me.id && profile.tab == ProfileTab::Playlists
+                })
+            {
+                if let Some(profile) = self.profile.as_mut() {
+                    profile.playlists.reset();
+                }
+                self.load_profile_tab_next(ProfileTab::Playlists);
+            }
+        }
+
+        let me_id = me.id;
+        self.me = Some(me.clone());
+        if let Some(profile) = self.profile.as_mut() {
+            if profile.user_id == me_id {
+                profile.user = Some(me);
+            } else {
+                profile.following = Some(self.following_ids.contains(&profile.user_id));
+            }
+        }
+
+        let changed = new_likes > 0 || new_follows > 0 || new_playlists > 0 || detail_reload;
+        if manual {
+            self.toast(
+                t("Synced with the website", "Синхронизировано с сайтом"),
+                false,
+            );
+        } else if changed && self.site_synced_once {
+            let mut parts = Vec::new();
+            if new_likes > 0 {
+                parts.push(crate::trf!(
+                    "{new_likes} new likes",
+                    "{new_likes} новых лайков"
+                ));
+            }
+            if new_follows > 0 {
+                parts.push(crate::trf!(
+                    "{new_follows} new followings",
+                    "{new_follows} новых подписок"
+                ));
+            }
+            if new_playlists > 0 {
+                parts.push(crate::trf!(
+                    "{new_playlists} new playlists",
+                    "{new_playlists} новых плейлистов"
+                ));
+            }
+            let message = if parts.is_empty() {
+                t("Playlist updated from the website", "Плейлист обновлён с сайта").to_string()
+            } else {
+                crate::trf!(
+                    "From the website: {}",
+                    "С сайта: {}",
+                    parts.join(" · ")
+                )
+            };
+            self.toast(message, false);
+        }
+        self.site_synced_once = true;
     }
 
     pub(crate) fn toggle_like(&mut self, track: &TrackRef) {
@@ -1276,7 +1711,10 @@ impl App {
             }
             return;
         }
-        let key = format!("{client_id}\u{1f}{}", np.track.id);
+        let key = format!(
+            "{client_id}\u{1f}{}\u{1f}{:?}\u{1f}{}",
+            np.track.id, self.settings.discord.mode, self.settings.discord.website_button
+        );
         // Re-send only when the track changes or the position jumps away from
         // the wall-clock estimate (seek, loop restart). Sending on a timer
         // exhausts Discord's activity rate limit and delays new tracks.
@@ -1303,6 +1741,8 @@ impl App {
             client_id,
             title: discord_text(&np.track.title),
             artist: discord_text(&np.track.artist),
+            mode: self.settings.discord.mode,
+            website: self.settings.discord.website_button,
             artwork,
             duration_ms: np.track.duration_ms,
             position_ms: snap.position_ms,
@@ -1714,6 +2154,8 @@ impl App {
             && me.id == user_id
         {
             profile.user = Some(me.clone());
+        } else if self.followings_bootstrapped {
+            profile.following = Some(self.following_ids.contains(&user_id));
         }
         self.profile = Some(profile);
         if self.profile.as_ref().is_some_and(|p| p.user.is_none()) {
@@ -1977,6 +2419,7 @@ impl App {
             cancel: Arc::clone(&cancel),
             busy: true,
             mode,
+            opened_at: Instant::now(),
         });
         let api = Arc::clone(&self.api);
         let tx = self.events_tx.clone();
@@ -2008,6 +2451,7 @@ impl App {
             UiEvent::Me(Ok(user)) => {
                 self.me = Some(user);
                 self.bootstrap_likes();
+                self.bootstrap_followings();
             }
             UiEvent::Me(Err(err)) => {
                 tracing::warn!("loading /me failed: {err}");
@@ -2026,6 +2470,8 @@ impl App {
                 self.screen_changed_at = Instant::now();
                 self.toast(t("Account connected", "Аккаунт подключён"), false);
                 self.bootstrap_likes();
+                self.bootstrap_followings();
+                self.start_site_sync(false);
             }
             UiEvent::ConnectFinished(Err(err)) => {
                 self.login.busy = false;
@@ -2050,6 +2496,7 @@ impl App {
                 }
                 match result {
                     Ok(url) => {
+                        let track_id = track.id;
                         if let Some(engine) = &self.engine {
                             let key = crate::audio::download::cache_key(track.id, "stream");
                             engine.play(
@@ -2068,6 +2515,7 @@ impl App {
                             self.handled_end = 0;
                             self.handled_error = 0;
                         }
+                        self.prefetch_next(track_id);
                     }
                     Err(err) => {
                         self.playing = None;
@@ -2197,6 +2645,11 @@ impl App {
                         Ok(()) => {
                             let now_following = !profile.following.unwrap_or(false);
                             profile.following = Some(now_following);
+                            if now_following {
+                                self.following_ids.insert(user_id);
+                            } else {
+                                self.following_ids.remove(&user_id);
+                            }
                             let message = if now_following {
                                 t("Followed", "Подписка оформлена")
                             } else {
@@ -2204,7 +2657,14 @@ impl App {
                             };
                             self.toast(message, false);
                         }
-                        Err(err) => self.toast(crate::trf!("SoundCloud rejected the action: {err}", "SoundCloud отклонил действие: {err}"), true),
+                        Err(err) => {
+                            // Stale state is the usual cause (the button said
+                            // Follow but the account already followed); pull
+                            // the authoritative list back in.
+                            self.followings_bootstrapped = false;
+                            self.bootstrap_followings();
+                            self.toast(crate::trf!("SoundCloud rejected the action: {err}", "SoundCloud отклонил действие: {err}"), true);
+                        }
                     }
                 }
             }
@@ -2277,6 +2737,22 @@ impl App {
             UiEvent::LikedIds(ids) => {
                 self.liked_ids.extend(ids);
             }
+            UiEvent::FollowingsIds(ids) => {
+                self.following_ids.extend(ids);
+                if let Some(me) = self.me.as_ref()
+                    && let Some(profile) = self.profile.as_mut()
+                    && profile.user_id != me.id
+                {
+                    profile.following = Some(self.following_ids.contains(&profile.user_id));
+                }
+            }
+            UiEvent::SiteSync {
+                likes,
+                followings,
+                playlists,
+                me,
+                manual,
+            } => self.apply_site_sync(likes, followings, playlists, me, manual),
             UiEvent::LikeDone {
                 track,
                 like,
@@ -2566,13 +3042,13 @@ impl App {
                     for x in 0..n {
                         let u = (x as f32 + 0.5) / n as f32;
                         let top = lerp(
-                            theme::GRAD_TOP.to_array(),
-                            theme::GRAD_TOP_RIGHT.to_array(),
+                            theme::grad_top().to_array(),
+                            theme::grad_top_right().to_array(),
                             u,
                         );
                         let bottom = lerp(
-                            theme::GRAD_BOTTOM_LEFT.to_array(),
-                            theme::GRAD_BOTTOM.to_array(),
+                            theme::grad_bottom_left().to_array(),
+                            theme::grad_bottom().to_array(),
                             u,
                         );
                         pixels.push(egui::Color32::from_rgb(
@@ -2597,96 +3073,118 @@ impl App {
         let w = (size.x * ppp).round().max(1.0);
         let h = (size.y * ppp).round().max(1.0);
         let dims = egui::vec2(w - 2.0 * inset as f32, h - 2.0 * inset as f32);
-        let stale = match &self.bg {
-            Some((old, _)) => (*old - dims).length() > 0.5,
-            None => true,
+        let blend = theme::blend();
+        let target = match self.settings.ui.theme {
+            Theme::Dark => 1.0,
+            Theme::Light => 0.0,
         };
-        if rounded && stale {
-            let tw = dims.x.max(1.0) as usize;
-            let th = dims.y.max(1.0) as usize;
-            let radius = theme::RADIUS_SHELL as f32 * ppp;
-            let center = egui::pos2(tw as f32 * 0.5, th as f32 * 0.5);
-            let inner = egui::vec2(tw as f32 * 0.5 - radius, th as f32 * 0.5 - radius);
-            let feather = ppp.max(1.0);
-            let band = radius + 1.0;
-            let lerp = |a: [u8; 4], b: [u8; 4], t: f32| -> [f32; 3] {
-                [
-                    a[0] as f32 + (b[0] as f32 - a[0] as f32) * t,
-                    a[1] as f32 + (b[1] as f32 - a[1] as f32) * t,
-                    a[2] as f32 + (b[2] as f32 - a[2] as f32) * t,
-                ]
-            };
-            let mut top = Vec::with_capacity(tw);
-            let mut bottom = Vec::with_capacity(tw);
-            for x in 0..tw {
-                let u = (x as f32 + 0.5) / tw as f32;
-                top.push(lerp(
-                    theme::GRAD_TOP.to_array(),
-                    theme::GRAD_TOP_RIGHT.to_array(),
-                    u,
-                ));
-                bottom.push(lerp(
-                    theme::GRAD_BOTTOM_LEFT.to_array(),
-                    theme::GRAD_BOTTOM.to_array(),
-                    u,
-                ));
-            }
-            let mut pixels = Vec::with_capacity(tw * th);
-            for y in 0..th {
-                let v = (y as f32 + 0.5) / th as f32;
-                let cy = y as f32 + 0.5;
-                let near_y = cy < band || cy > th as f32 - band;
-                for x in 0..tw {
-                    let a = top[x];
-                    let b = bottom[x];
-                    let r = a[0] + (b[0] - a[0]) * v;
-                    let g = a[1] + (b[1] - a[1]) * v;
-                    let bl = a[2] + (b[2] - a[2]) * v;
-                    // Only the corner boxes have partial alpha; the straight
-                    // edges are opaque by construction, so skip the SDF there.
-                    let cx = x as f32 + 0.5;
-                    let alpha = if near_y && (cx < band || cx > tw as f32 - band) {
-                        let qx = (cx - center.x).abs() - inner.x;
-                        let qy = (cy - center.y).abs() - inner.y;
-                        let outside = egui::vec2(qx.max(0.0), qy.max(0.0)).length();
-                        let sd = outside + qx.max(qy).min(0.0) - radius;
-                        ((feather * 0.5 - sd) / feather).clamp(0.0, 1.0)
-                    } else {
-                        1.0
-                    };
-                    pixels.push(egui::Color32::from_rgba_premultiplied(
-                        (r * alpha) as u8,
-                        (g * alpha) as u8,
-                        (bl * alpha) as u8,
-                        (alpha * 255.0) as u8,
-                    ));
-                }
-            }
-            let image = egui::ColorImage::new([tw, th], pixels);
-            let handle = ctx.load_texture("app-bg", image, egui::TextureOptions::LINEAR);
-            self.bg = Some((dims, handle));
-        }
+        let animating = (self.theme_anim - target).abs() > 0.0005;
 
         let painter = ctx.layer_painter(egui::LayerId::background());
-        match &self.bg {
-            Some((_, texture)) if rounded => {
-                // Paint onto the visible area; the quad's top row is presented
-                // one pixel lower by the swapchain, which is exactly the 1px
-                // region inset, so the texture's first row lands on the first
-                // visible row (and its first column on the first visible
-                // column, hence the horizontal inset).
-                let ip = inset as f32 / ppp;
-                let rect = egui::Rect::from_min_max(
-                    screen.min + egui::vec2(ip, 0.0),
-                    egui::pos2(
-                        screen.left() + ip + dims.x / ppp,
-                        screen.top() + dims.y / ppp,
-                    ),
-                );
-                painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+        // Paint onto the visible area; the quad's top row is presented one
+        // pixel lower by the swapchain, which is exactly the 1px region inset,
+        // so the texture's first row lands on the first visible row (and its
+        // first column on the first visible column, hence the horizontal
+        // inset).
+        let ip = inset as f32 / ppp;
+        let rect = egui::Rect::from_min_max(
+            screen.min + egui::vec2(ip, 0.0),
+            egui::pos2(
+                screen.left() + ip + dims.x / ppp,
+                screen.top() + dims.y / ppp,
+            ),
+        );
+
+        if rounded && animating {
+            // Crossfade frames: the flat interior stays the stretched 64x64
+            // gradient, while each corner is a small full-resolution SDF
+            // patch baked for the current blend. A downscaled whole-window
+            // bake used to make the arcs look soft and ragged for the length
+            // of the animation; the patches keep them pixel-identical to the
+            // settled theme.
+            self.paint_shell_crossfade(ctx, &painter, &gradient, rect, dims, ppp);
+            self.bg = None;
+        } else {
+            self.bg_corners = None;
+            let stale = match &self.bg {
+                Some((old, baked, _)) => {
+                    (*old - dims).length() > 0.5 || (*baked - blend).abs() > 0.001
+                }
+                None => true,
+            };
+            if rounded && stale {
+                let tw = dims.x.round().max(1.0) as usize;
+                let th = dims.y.round().max(1.0) as usize;
+                let radius = theme::RADIUS_SHELL as f32 * ppp;
+                let center = egui::pos2(tw as f32 * 0.5, th as f32 * 0.5);
+                let inner = egui::vec2(tw as f32 * 0.5 - radius, th as f32 * 0.5 - radius);
+                let feather = ppp.max(1.0);
+                let band = radius + 1.0;
+                let lerp = |a: [u8; 4], b: [u8; 4], t: f32| -> [f32; 3] {
+                    [
+                        a[0] as f32 + (b[0] as f32 - a[0] as f32) * t,
+                        a[1] as f32 + (b[1] as f32 - a[1] as f32) * t,
+                        a[2] as f32 + (b[2] as f32 - a[2] as f32) * t,
+                    ]
+                };
+                let mut top = Vec::with_capacity(tw);
+                let mut bottom = Vec::with_capacity(tw);
+                for x in 0..tw {
+                    let u = (x as f32 + 0.5) / tw as f32;
+                    top.push(lerp(
+                        theme::grad_top().to_array(),
+                        theme::grad_top_right().to_array(),
+                        u,
+                    ));
+                    bottom.push(lerp(
+                        theme::grad_bottom_left().to_array(),
+                        theme::grad_bottom().to_array(),
+                        u,
+                    ));
+                }
+                let mut pixels = Vec::with_capacity(tw * th);
+                for y in 0..th {
+                    let v = (y as f32 + 0.5) / th as f32;
+                    let cy = y as f32 + 0.5;
+                    let near_y = cy < band || cy > th as f32 - band;
+                    for x in 0..tw {
+                        let a = top[x];
+                        let b = bottom[x];
+                        let r = a[0] + (b[0] - a[0]) * v;
+                        let g = a[1] + (b[1] - a[1]) * v;
+                        let bl = a[2] + (b[2] - a[2]) * v;
+                        // Only the corner boxes have partial alpha; the straight
+                        // edges are opaque by construction, so skip the SDF there.
+                        let cx = x as f32 + 0.5;
+                        let alpha = if near_y && (cx < band || cx > tw as f32 - band) {
+                            let qx = (cx - center.x).abs() - inner.x;
+                            let qy = (cy - center.y).abs() - inner.y;
+                            let outside = egui::vec2(qx.max(0.0), qy.max(0.0)).length();
+                            let sd = outside + qx.max(qy).min(0.0) - radius;
+                            ((feather * 0.5 - sd) / feather).clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
+                        pixels.push(egui::Color32::from_rgba_premultiplied(
+                            (r * alpha) as u8,
+                            (g * alpha) as u8,
+                            (bl * alpha) as u8,
+                            (alpha * 255.0) as u8,
+                        ));
+                    }
+                }
+                let image = egui::ColorImage::new([tw, th], pixels);
+                let handle = ctx.load_texture("app-bg", image, egui::TextureOptions::LINEAR);
+                self.bg = Some((dims, blend, handle));
             }
-            _ => {
-                painter.image(gradient.id(), screen, uv, egui::Color32::WHITE);
+
+            match &self.bg {
+                Some((_, _, texture)) if rounded => {
+                    painter.image(texture.id(), rect, uv, egui::Color32::WHITE);
+                }
+                _ => {
+                    painter.image(gradient.id(), screen, uv, egui::Color32::WHITE);
+                }
             }
         }
 
@@ -2700,6 +3198,191 @@ impl App {
         }
         if !rounded && !maximized {
             ctx.request_repaint();
+        }
+    }
+
+    /// Draws the rounded shell while the theme blend is moving: flat stretched
+    /// gradient for the interior plus four full-resolution corner patches, so
+    /// the arcs never lose their antialiasing during the crossfade.
+    fn paint_shell_crossfade(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        gradient: &egui::TextureHandle,
+        rect: egui::Rect,
+        dims: egui::Vec2,
+        ppp: f32,
+    ) {
+        use crate::ui::theme;
+        let w = dims.x;
+        let h = dims.y;
+        let radius = theme::RADIUS_SHELL as f32 * ppp;
+        let bw = (radius + 2.0)
+            .ceil()
+            .min((w * 0.5).floor().max(2.0))
+            .min((h * 0.5).floor().max(2.0));
+        let to_pt =
+            |x: f32, y: f32| egui::pos2(rect.left() + x / ppp, rect.top() + y / ppp);
+        let strip = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            if x1 - x0 < 0.5 || y1 - y0 < 0.5 {
+                return;
+            }
+            let quad = egui::Rect::from_min_max(to_pt(x0, y0), to_pt(x1, y1));
+            let uvs = egui::Rect::from_min_max(
+                egui::pos2(x0 / w, y0 / h),
+                egui::pos2(x1 / w, y1 / h),
+            );
+            painter.image(gradient.id(), quad, uvs, egui::Color32::WHITE);
+        };
+        strip(0.0, bw, w, h - bw);
+        strip(bw, 0.0, w - bw, bw);
+        strip(bw, h - bw, w - bw, h);
+
+        let blend = theme::blend();
+        let stale = match &self.bg_corners {
+            Some((old, baked, _)) => {
+                (*old - dims).length() > 0.5 || (*baked - blend).abs() > 0.001
+            }
+            None => true,
+        };
+        let origins = [
+            (0.0, 0.0),
+            (w - bw, 0.0),
+            (0.0, h - bw),
+            (w - bw, h - bw),
+        ];
+        if stale {
+            let bwi = bw.round().max(2.0) as usize;
+            let feather = ppp.max(1.0);
+            let center = egui::vec2(w * 0.5, h * 0.5);
+            let inner = center - egui::vec2(radius, radius);
+            let lerp = |a: [u8; 4], b: [u8; 4], t: f32| -> [f32; 3] {
+                [
+                    a[0] as f32 + (b[0] as f32 - a[0] as f32) * t,
+                    a[1] as f32 + (b[1] as f32 - a[1] as f32) * t,
+                    a[2] as f32 + (b[2] as f32 - a[2] as f32) * t,
+                ]
+            };
+            let mut pixels = Vec::with_capacity(bwi * 4 * bwi);
+            // One image row holds the four patches side by side, so rows must
+            // interleave across patches: row py of TL, row py of TR, ...
+            for py in 0..bwi {
+                for (ox, oy) in origins {
+                    let yg = oy + py as f32 + 0.5;
+                    let v = yg / h;
+                    for px in 0..bwi {
+                        let xg = ox + px as f32 + 0.5;
+                        let u = xg / w;
+                        let top = lerp(
+                            theme::grad_top().to_array(),
+                            theme::grad_top_right().to_array(),
+                            u,
+                        );
+                        let bottom = lerp(
+                            theme::grad_bottom_left().to_array(),
+                            theme::grad_bottom().to_array(),
+                            u,
+                        );
+                        let r = top[0] + (bottom[0] - top[0]) * v;
+                        let g = top[1] + (bottom[1] - top[1]) * v;
+                        let bl = top[2] + (bottom[2] - top[2]) * v;
+                        let qx = (xg - center.x).abs() - inner.x;
+                        let qy = (yg - center.y).abs() - inner.y;
+                        let outside = egui::vec2(qx.max(0.0), qy.max(0.0)).length();
+                        let sd = outside + qx.max(qy).min(0.0) - radius;
+                        let alpha = ((feather * 0.5 - sd) / feather).clamp(0.0, 1.0);
+                        pixels.push(egui::Color32::from_rgba_premultiplied(
+                            (r * alpha) as u8,
+                            (g * alpha) as u8,
+                            (bl * alpha) as u8,
+                            (alpha * 255.0) as u8,
+                        ));
+                    }
+                }
+            }
+            let image = egui::ColorImage::new([bwi * 4, bwi], pixels);
+            let handle = ctx.load_texture(
+                "app-bg-corners",
+                image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.bg_corners = Some((dims, blend, handle));
+        }
+        if let Some((_, _, texture)) = &self.bg_corners {
+            for (i, (ox, oy)) in origins.iter().enumerate() {
+                let quad = egui::Rect::from_min_max(to_pt(*ox, *oy), to_pt(*ox + bw, *oy + bw));
+                let u0 = i as f32 * 0.25;
+                let uvs = egui::Rect::from_min_max(
+                    egui::pos2(u0, 0.0),
+                    egui::pos2(u0 + 0.25, 1.0),
+                );
+                painter.image(texture.id(), quad, uvs, egui::Color32::WHITE);
+            }
+        }
+    }
+
+    fn draw_sign_out_confirm(&mut self, ctx: &egui::Context) {
+        use crate::ui::theme;
+        let Some(at) = self.sign_out_ask else {
+            return;
+        };
+        let frame = egui::Frame::NONE
+            .fill(theme::panel())
+            .corner_radius(egui::CornerRadius::same(14))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
+            .shadow(theme::soft_shadow(20))
+            .inner_margin(egui::Margin::symmetric(18, 14));
+        // The click that opened the popup lands on the fresh backdrop and
+        // would dismiss it in the same frame; ignore it for a short grace.
+        let fresh = at.elapsed() < Duration::from_millis(220);
+        let mut confirm = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::new("sign-out-modal"))
+            .frame(frame)
+            .backdrop_color(theme::backdrop())
+            .show(ctx, |ui| {
+                let fade = (at.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
+                if fade < 1.0 {
+                    ui.ctx().request_repaint();
+                }
+                ui.set_opacity(fade);
+                ui.set_min_width(340.0);
+                ui.label(egui::RichText::new(t("Sign out", "Выйти")).strong().size(14.5));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(t(
+                        "Sign out of the SoundCloud account? The session is removed from this PC \
+                         and playback stops.",
+                        "Выйти из аккаунта SoundCloud? Сессия будет удалена с этого компьютера, \
+                         воспроизведение остановится.",
+                    ))
+                    .color(theme::muted()),
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let sign_out = egui::Button::new(
+                        egui::RichText::new(t("Sign out", "Выйти"))
+                            .color(egui::Color32::WHITE)
+                            .strong(),
+                    )
+                    .fill(theme::error())
+                    .stroke(egui::Stroke::NONE);
+                    if ui.add(sign_out).clicked() {
+                        confirm = true;
+                    }
+                    if ui.button(t("Cancel", "Отмена")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if !fresh && modal.should_close() {
+            cancel = true;
+        }
+        if confirm {
+            self.sign_out_ask = None;
+            self.logout();
+        } else if cancel {
+            self.sign_out_ask = None;
         }
     }
 
@@ -2730,7 +3413,7 @@ impl App {
                     let font = egui::FontId::proportional(15.0);
                     let ex = ui.painter().layout_no_wrap("ex".to_owned(), font.clone(), theme::ACCENT);
                     let cloud =
-                        ui.painter().layout_no_wrap("/cloud".to_owned(), font, theme::TEXT);
+                        ui.painter().layout_no_wrap("/cloud".to_owned(), font, theme::text());
                     let word_w = ex.size().x + 1.0 + cloud.size().x;
                     let (wordmark, _) =
                         ui.allocate_exact_size(egui::vec2(word_w, 30.0), egui::Sense::hover());
@@ -2748,7 +3431,7 @@ impl App {
                             center_y - cloud.size().y * 0.5,
                         ),
                         cloud,
-                        theme::TEXT,
+                        theme::text(),
                     );
                     let brand = ui.interact(
                         wordmark,
@@ -2780,7 +3463,7 @@ impl App {
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.horizontal(|ui| {
-                            traffic_lights(ui);
+                            self.traffic_lights(ui);
                         });
                     });
                 });
@@ -2800,22 +3483,22 @@ impl App {
     fn titlebar_search(&mut self, ui: &mut egui::Ui) {
         use crate::ui::theme;
         egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(10))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .inner_margin(egui::Margin::symmetric(10, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(13.0, 13.0), egui::Sense::hover());
-                    crate::ui::icons::paint(ui, rect, crate::ui::icons::Icon::Search, theme::MUTED);
+                    crate::ui::icons::paint(ui, rect, crate::ui::icons::Icon::Search, theme::muted());
                     let response = ui.add(
                         egui::TextEdit::singleline(&mut self.search.query)
                             .frame(egui::Frame::NONE)
                             .vertical_align(egui::Align::Center)
                             .margin(egui::Margin::symmetric(4, 0))
                             .desired_width(170.0)
-                            .hint_text(egui::RichText::new(t("Search", "Поиск")).size(12.5).color(theme::MUTED)),
+                            .hint_text(egui::RichText::new(t("Search", "Поиск")).size(12.5).color(theme::muted())),
                     );
                     if response.changed() {
                         self.search.last_edit = Instant::now();
@@ -2855,8 +3538,8 @@ impl App {
                         ui.painter().rect(
                             card,
                             radius,
-                            theme::SIDEBAR,
-                            egui::Stroke::new(1.0, theme::BORDER),
+                            theme::sidebar(),
+                            egui::Stroke::new(1.0, theme::border()),
                             egui::StrokeKind::Inside,
                         );
                         let mut ui = ui.new_child(
@@ -2867,7 +3550,7 @@ impl App {
                         ui.set_width(ui.available_width());
                         ui.label(
                             egui::RichText::new(t("LIBRARY", "БИБЛИОТЕКА"))
-                                .color(theme::MUTED)
+                                .color(theme::muted())
                                 .size(10.0)
                                 .strong(),
                         );
@@ -2903,14 +3586,15 @@ impl App {
                             match self.me.clone() {
                                 Some(user) => {
                                     ui.horizontal(|ui| {
-                                        let (rect, _) = ui.allocate_exact_size(
+                                        let row_rect = ui.max_rect();
+                                        let (avatar_rect, _) = ui.allocate_exact_size(
                                             egui::vec2(26.0, 26.0),
                                             egui::Sense::hover(),
                                         );
                                         ui.painter().circle_filled(
-                                            rect.center(),
+                                            avatar_rect.center(),
                                             13.0,
-                                            theme::PANEL,
+                                            theme::panel(),
                                         );
                                         let initial = user
                                             .username
@@ -2919,13 +3603,13 @@ impl App {
                                             .map(|c| c.to_uppercase().to_string())
                                             .unwrap_or_default();
                                         ui.painter().text(
-                                            rect.center(),
+                                            avatar_rect.center(),
                                             egui::Align2::CENTER_CENTER,
                                             initial,
                                             egui::FontId::proportional(12.0),
-                                            theme::TEXT,
+                                            theme::text(),
                                         );
-                                        ui.vertical(|ui| {
+                                        let name = ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 0.0;
                                             ui.label(
                                                 egui::RichText::new(&user.username)
@@ -2934,35 +3618,94 @@ impl App {
                                             );
                                             ui.label(
                                                 egui::RichText::new(format!("@{}", user.permalink))
-                                                    .color(theme::MUTED)
+                                                    .color(theme::muted())
                                                     .size(10.5),
                                             );
-                                        });
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui
-                                                    .add(
+                                        })
+                                        .response;
+                                        // Reserved before the button paints, filled in
+                                        // once its rect is known: the hover box must sit
+                                        // under the label, not over it.
+                                        let signout_hover = ui.painter().add(egui::Shape::Noop);
+                                        let signout = ui
+                                            .with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.add(
                                                         egui::Button::new(
                                                             egui::RichText::new(t("Sign out", "Выйти"))
                                                                 .size(11.0)
-                                                                .color(theme::MUTED),
+                                                                .color(theme::muted()),
                                                         )
                                                         .fill(egui::Color32::TRANSPARENT)
                                                         .stroke(egui::Stroke::NONE)
                                                         .corner_radius(egui::CornerRadius::same(6)),
                                                     )
-                                                    .clicked()
-                                                {
-                                                    self.logout();
-                                                }
-                                            },
+                                                },
+                                            )
+                                            .inner;
+                                        if signout.clicked() {
+                                            self.sign_out_ask = Some(Instant::now());
+                                        }
+                                        // Avatar + name open the user's own profile; the
+                                        // hover row runs across the sidebar and stops just
+                                        // short of the sign-out button, which keeps its own
+                                        // hover box.
+                                        let mut hit =
+                                            egui::Rect::from_min_max(avatar_rect.min, name.rect.max);
+                                        hit.max.x =
+                                            (signout.rect.left() - 11.0).max(hit.min.x + 1.0);
+                                        let mut profile_paint = hit.expand2(egui::vec2(4.0, 2.0));
+                                        profile_paint.max.x =
+                                            profile_paint.max.x.min(signout.rect.left() - 8.0);
+                                        // Same vertical extent as the profile box so the
+                                        // two hover states read as one control style.
+                                        if signout.hovered() {
+                                            let box_rect = egui::Rect::from_min_max(
+                                                egui::pos2(
+                                                    signout.rect.left() - 6.0,
+                                                    profile_paint.top(),
+                                                ),
+                                                egui::pos2(
+                                                    (signout.rect.right() + 6.0)
+                                                        .min(row_rect.right()),
+                                                    profile_paint.bottom(),
+                                                ),
+                                            );
+                                            ui.painter().set(
+                                                signout_hover,
+                                                egui::Shape::rect_filled(
+                                                    box_rect,
+                                                    egui::CornerRadius::same(7),
+                                                    theme::hover_tint(26),
+                                                ),
+                                            );
+                                        }
+                                        let signout =
+                                            signout.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let profile = ui.interact(
+                                            hit,
+                                            ui.id().with("sidebar-profile"),
+                                            egui::Sense::click(),
                                         );
+                                        if profile.hovered() {
+                                            ui.painter().rect_filled(
+                                                profile_paint,
+                                                egui::CornerRadius::same(7),
+                                                theme::hover_tint(26),
+                                            );
+                                        }
+                                        if profile.clicked() {
+                                            if let Some(me) = self.me.clone() {
+                                                self.open_profile(me.id);
+                                            }
+                                        }
+                                        profile.on_hover_cursor(egui::CursorIcon::PointingHand);
                                     });
                                 }
                                 None => {
                                     ui.label(
-                                        egui::RichText::new(t("Guest", "Гость")).color(theme::MUTED).size(12.0),
+                                        egui::RichText::new(t("Guest", "Гость")).color(theme::muted()).size(12.0),
                                     );
                                     ui.add_space(4.0);
                                     if widgets::ghost_button(ui, t("Connect account", "Подключить аккаунт")).clicked() {
@@ -2973,6 +3716,15 @@ impl App {
                             ui.add_space(6.0);
                             ui.separator();
                             ui.add_space(6.0);
+                            let dark = self.settings.ui.theme == Theme::Dark;
+                            if let Some(new_dark) = widgets::theme_toggle(ui, dark) {
+                                self.settings.ui.theme = if new_dark {
+                                    Theme::Dark
+                                } else {
+                                    Theme::Light
+                                };
+                                self.save_settings();
+                            }
                             if widgets::nav_item(
                                 ui,
                                 self.screen == Screen::Settings,
@@ -3063,6 +3815,7 @@ impl App {
             .is_some_and(|np| np.track.id == track.id && !np.url.is_empty())
         {
             let url = self.playing.as_ref().map(|np| np.url.clone()).unwrap_or_default();
+            let track_id = track.id;
             if let Some(engine) = &self.engine {
                 engine.play(track.id, track.duration_ms, key, url.clone(), start_ms);
                 let generation = engine.snapshot().generation;
@@ -3074,6 +3827,7 @@ impl App {
                 self.handled_end = 0;
                 self.handled_error = 0;
             }
+            self.prefetch_next(track_id);
             return;
         }
 
@@ -3243,12 +3997,68 @@ impl App {
         };
     }
 
-    pub(crate) fn set_volume(&mut self, volume: f32) {
-        let volume = volume.clamp(0.0, 1.0);
-        self.settings.playback.volume = volume;
-        if let Some(engine) = &self.engine {
-            engine.set_volume(volume);
+    pub(crate) fn set_volume(&mut self, position: f32) {
+        let mut position = position.clamp(0.0, 1.0);
+        // Snap the extremes so the far left of the slider is true silence and
+        // the far right is unity instead of 99.x%.
+        if position < 0.005 {
+            position = 0.0;
+        } else if position > 0.995 {
+            position = 1.0;
         }
+        self.settings.playback.volume = position;
+        self.volume_hint_at = Instant::now();
+        if let Some(engine) = &self.engine {
+            engine.set_volume(crate::audio::volume_gain(position));
+        }
+    }
+
+    fn bump_volume(&mut self, delta: f32) {
+        let next = (self.settings.playback.volume + delta).clamp(0.0, 1.0);
+        if (next - self.settings.playback.volume).abs() < f32::EPSILON {
+            return;
+        }
+        self.set_volume(next);
+        self.save_settings();
+    }
+
+    fn toggle_mute(&mut self) {
+        let position = self.settings.playback.volume;
+        if position > 0.0 {
+            self.volume_before_mute = position;
+            self.set_volume(0.0);
+        } else {
+            let restore = self.volume_before_mute.max(0.05);
+            self.set_volume(restore);
+        }
+        self.save_settings();
+    }
+
+    fn advance_theme(&mut self, ctx: &egui::Context) {
+        let target = match self.settings.ui.theme {
+            Theme::Dark => 1.0,
+            Theme::Light => 0.0,
+        };
+        if (self.theme_anim - target).abs() <= 0.0005 {
+            return;
+        }
+        let dt = ctx.input(|input| input.stable_dt).min(0.05);
+        let step = dt / 0.30;
+        if (self.theme_anim - target).abs() <= step {
+            self.theme_anim = target;
+        } else if self.theme_anim < target {
+            self.theme_anim += step;
+        } else {
+            self.theme_anim -= step;
+        }
+        crate::ui::theme::set_blend(crate::ui::theme::smoothstep(self.theme_anim));
+        crate::ui::theme::apply_visuals(ctx);
+        // The shell gradient bitmap is baked from the palette; rebuild the
+        // tiny stretched copy every frame. paint_background swaps to the
+        // flat-interior + full-res corner patches path while the crossfade
+        // runs, so the arcs stay crisp.
+        self.bg_gradient = None;
+        ctx.request_repaint();
     }
 
     pub(crate) fn save_settings(&self) {
@@ -3288,6 +4098,47 @@ impl App {
                 self.seek_drag = None;
             }
         }
+    }
+
+    /// Warms the cache for the next queued track once the current one has been
+    /// fully downloaded, so skipping and auto-advance start instantly.
+    fn prefetch_next(&self, current_id: u64) {
+        let Some(next) = self.queue.up_next().cloned() else {
+            return;
+        };
+        if next.id == current_id {
+            return;
+        }
+        let audio_dir = self.paths.cache_dir.join("audio");
+        let next_key = crate::audio::download::cache_key(next.id, "stream");
+        if audio_dir.join(format!("{next_key}.ok")).exists() {
+            return;
+        }
+        let current_marker = audio_dir.join(format!(
+            "{}.ok",
+            crate::audio::download::cache_key(current_id, "stream")
+        ));
+        let api = Arc::clone(&self.api);
+        let net = Arc::clone(&self.net);
+        let cache_dir = self.paths.cache_dir.clone();
+        self.rt.spawn(async move {
+            // Let the current track finish downloading first so prefetching
+            // does not compete for bandwidth with what is playing now.
+            for _ in 0..600 {
+                if current_marker.exists() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            let Ok(url) = api.stream_playlist_url(next.id).await else {
+                return;
+            };
+            if let Err(err) =
+                crate::audio::download::ensure_file(&net, &cache_dir, &next_key, &url).await
+            {
+                tracing::debug!("prefetch {}: {err:#}", next.id);
+            }
+        });
     }
 
     fn prev_track(&mut self) {
@@ -3416,14 +4267,14 @@ impl App {
             }))
             .show(ui, |ui| {
                 egui::Frame::NONE
-                    .fill(theme::SIDEBAR)
+                    .fill(theme::sidebar())
                     .corner_radius(egui::CornerRadius {
                         nw: 18,
                         ne: 18,
                         sw: 18,
                         se: 12,
                     })
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .shadow(theme::soft_shadow_flat(10))
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
@@ -3473,7 +4324,7 @@ impl App {
                                                     self,
                                                     &track.title,
                                                     13.5,
-                                                    theme::TEXT,
+                                                    theme::text(),
                                                     true,
                                                     false,
                                                 );
@@ -3482,7 +4333,7 @@ impl App {
                                                     self,
                                                     &track.artist,
                                                     11.5,
-                                                    theme::MUTED,
+                                                    theme::muted(),
                                                     false,
                                                     false,
                                                 );
@@ -3499,7 +4350,7 @@ impl App {
                                                         ui.painter().hline(
                                                             artist_label.rect.x_range(),
                                                             artist_label.rect.bottom() - 1.0,
-                                                            egui::Stroke::new(1.0, theme::MUTED),
+                                                            egui::Stroke::new(1.0, theme::muted()),
                                                         );
                                                     }
                                                     if artist_label.clicked() {
@@ -3524,7 +4375,7 @@ impl App {
                                                             if liked {
                                                                 theme::ACCENT
                                                             } else {
-                                                                theme::MUTED
+                                                                theme::muted()
                                                             },
                                                         )
                                                         .on_hover_text(if liked {
@@ -3536,7 +4387,7 @@ impl App {
                                                         let plus = widgets::mini_action(
                                                             ui,
                                                             Icon::Plus,
-                                                            theme::MUTED,
+                                                            theme::muted(),
                                                         )
                                                         .on_hover_text(t("Add to playlist", "Добавить в плейлист"));
                                                         add_now = plus.clicked();
@@ -3560,7 +4411,7 @@ impl App {
                                     ui.painter().rect_filled(
                                         rect,
                                         egui::CornerRadius::same(14),
-                                        theme::SURFACE,
+                                        theme::surface(),
                                     );
                                     let icon_rect = egui::Rect::from_center_size(
                                         rect.center(),
@@ -3570,7 +4421,7 @@ impl App {
                                         ui,
                                         icon_rect,
                                         Icon::Library,
-                                        theme::MUTED,
+                                        theme::muted(),
                                     );
                                     ui.add_space(12.0);
                                     ui.vertical(|ui| {
@@ -3580,14 +4431,14 @@ impl App {
                                             egui::RichText::new(t("Nothing is playing", "Ничего не играет"))
                                                 .strong()
                                                 .size(14.0)
-                                                .color(theme::TEXT),
+                                                .color(theme::text()),
                                         );
                                         ui.add(
                                             egui::Label::new(
                                                 egui::RichText::new(
                                                     t("Pick a track and press “Shuffle” or “Play all”", "Выберите трек и нажмите «Перемешать» или «Играть всё»"),
                                                 )
-                                                .color(theme::MUTED)
+                                                .color(theme::muted())
                                                 .size(11.0),
                                             )
                                             .truncate(),
@@ -3709,14 +4560,14 @@ impl App {
                             egui::Align2::LEFT_CENTER,
                             widgets::fmt_duration(position),
                             egui::FontId::proportional(10.5),
-                            theme::MUTED,
+                            theme::muted(),
                         );
                         ui.painter().text(
                             egui::pos2(center_rect.right(), seek_y),
                             egui::Align2::RIGHT_CENTER,
                             widgets::fmt_duration(duration),
                             egui::FontId::proportional(10.5),
-                            theme::MUTED,
+                            theme::muted(),
                         );
                         let seek_rect = egui::Rect::from_min_max(
                             egui::pos2(bar_left, seek_y - 9.0),
@@ -3743,7 +4594,7 @@ impl App {
                             egui::vec2(bar_right - bar_left, 4.0),
                         );
                         let painter = ui.painter();
-                        painter.rect_filled(line, egui::CornerRadius::same(2), theme::BORDER);
+                        painter.rect_filled(line, egui::CornerRadius::same(2), theme::border());
                         let filled = egui::Rect::from_min_size(
                             line.min,
                             egui::vec2(
@@ -3751,7 +4602,7 @@ impl App {
                                 line.height(),
                             ),
                         );
-                        painter.rect_filled(filled, egui::CornerRadius::same(2), theme::TEXT);
+                        painter.rect_filled(filled, egui::CornerRadius::same(2), theme::text());
                         if enabled
                             && (response.hovered()
                                 || response.dragged()
@@ -3760,7 +4611,7 @@ impl App {
                             painter.circle_filled(
                                 egui::pos2(filled.right(), line.center().y),
                                 5.0,
-                                theme::TEXT,
+                                theme::text(),
                             );
                         }
                         if enabled {
@@ -3785,11 +4636,7 @@ impl App {
                             }
                         }
 
-                        let volume = self
-                            .engine
-                            .as_ref()
-                            .map(|engine| engine.volume())
-                            .unwrap_or(self.settings.playback.volume);
+                        let volume = self.settings.playback.volume;
                         // Center the volume group in the free right-hand area
                         // instead of gluing it to the window corner.
                         let vol_region_left = center_rect.right() + 12.0;
@@ -3802,16 +4649,39 @@ impl App {
                             egui::pos2(vol_left + 9.0, seek_y),
                             egui::vec2(18.0, 18.0),
                         );
+                        let speaker_hit = egui::Rect::from_center_size(
+                            speaker.center(),
+                            egui::vec2(24.0, 24.0),
+                        );
+                        let speaker_response = ui
+                            .interact(
+                                speaker_hit,
+                                egui::Id::new("volume-mute"),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if volume > 0.0 {
+                                t("Mute", "Выключить звук")
+                            } else {
+                                t("Unmute", "Включить звук")
+                            });
                         icons::paint(
                             ui,
                             speaker,
-                            if volume <= 0.005 {
+                            if volume <= 0.0 {
                                 Icon::VolumeMute
                             } else {
                                 Icon::Volume
                             },
-                            theme::MUTED,
+                            if speaker_response.hovered() {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            },
                         );
+                        if speaker_response.clicked() {
+                            self.toggle_mute();
+                        }
                         let line_left = vol_left + 28.0;
                         let vol_hit = egui::Rect::from_min_max(
                             egui::pos2(line_left - 4.0, seek_y - 9.0),
@@ -3827,25 +4697,31 @@ impl App {
                             egui::vec2(vol_right - line_left, 4.0),
                         );
                         let painter = ui.painter();
-                        painter.rect_filled(vol_line, egui::CornerRadius::same(2), theme::BORDER);
+                        painter.rect_filled(vol_line, egui::CornerRadius::same(2), theme::border());
                         let vol_filled = egui::Rect::from_min_size(
                             vol_line.min,
                             egui::vec2(vol_line.width() * volume.clamp(0.0, 1.0), 4.0),
                         );
-                        painter.rect_filled(vol_filled, egui::CornerRadius::same(2), theme::TEXT);
+                        painter.rect_filled(vol_filled, egui::CornerRadius::same(2), theme::text());
                         let active_slider = response.hovered() || response.dragged();
                         if active_slider {
                             painter.circle_filled(
                                 egui::pos2(vol_filled.right(), vol_line.center().y),
                                 5.0,
-                                theme::TEXT,
+                                theme::text(),
                             );
+                        }
+                        // The percentage stays visible for a moment after a
+                        // drag or an arrow-key step, so the 1% keyboard
+                        // control has visible feedback.
+                        let hint = self.volume_hint_at.elapsed() < Duration::from_millis(1400);
+                        if active_slider || hint {
                             painter.text(
-                                egui::pos2(speaker.center().x, seek_y - 10.0),
-                                egui::Align2::CENTER_BOTTOM,
+                                egui::pos2(vol_right, seek_y - 11.0),
+                                egui::Align2::RIGHT_BOTTOM,
                                 format!("{:.0}%", volume * 100.0),
                                 egui::FontId::proportional(11.0),
-                                theme::MUTED,
+                                theme::muted(),
                             );
                         }
                         response
@@ -3881,9 +4757,9 @@ impl App {
             .show(ui, |ui| {
                 ui.set_opacity(fade);
                 egui::Frame::NONE
-                    .fill(theme::SIDEBAR)
+                    .fill(theme::sidebar())
                     .corner_radius(egui::CornerRadius::same(theme::RADIUS_SHELL))
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .shadow(theme::soft_shadow(24))
                     .inner_margin(egui::Margin::symmetric(22, 16))
                     .show(ui, |ui| {
@@ -3919,14 +4795,14 @@ impl App {
                     let exit = ((4.0 - age) / 0.3).clamp(0.0, 1.0);
                     ui.set_opacity(enter.min(exit));
                     let dot = if toast.error {
-                        theme::ERROR
+                        theme::error()
                     } else {
                         theme::ACCENT
                     };
                     egui::Frame::NONE
-                        .fill(theme::PANEL)
+                        .fill(theme::panel())
                         .corner_radius(egui::CornerRadius::same(12))
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .shadow(theme::soft_shadow(16))
                         .inner_margin(egui::Margin::symmetric(12, 7))
                         .show(ui, |ui| {
@@ -3940,7 +4816,7 @@ impl App {
                                 ui.label(
                                     egui::RichText::new(&toast.text)
                                         .size(12.0)
-                                        .color(theme::TEXT),
+                                        .color(theme::text()),
                                 );
                             });
                         });
@@ -3951,25 +4827,95 @@ impl App {
     }
 
     fn draw_job_modal(&mut self, ctx: &egui::Context) {
+        use crate::ui::theme;
         let Some(job) = &self.job else { return };
+        let opened_at = job.opened_at;
+        let label = job.label.clone();
+        let loaded = job.loaded;
+        let mode = job.mode;
+        let raw = (opened_at.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+        let ease = theme::smoothstep(raw);
         let mut cancel = false;
-        egui::Window::new(t("Building the queue", "Сборка очереди"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        let backdrop = egui::Color32::from_black_alpha((theme::backdrop().a() as f32 * ease) as u8);
+        let area = egui::Modal::default_area(egui::Id::new("job-modal"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, (1.0 - ease) * 14.0));
+        egui::Modal::new(egui::Id::new("job-modal"))
+            .area(area)
+            .backdrop_color(backdrop)
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::panel())
+                    .corner_radius(egui::CornerRadius::same(18))
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .shadow(theme::soft_shadow(30))
+                    .inner_margin(egui::Margin::symmetric(22, 18)),
+            )
             .show(ctx, |ui| {
-                ui.set_min_width(360.0);
-                ui.label(&job.label);
-                ui.add_space(6.0);
+                ui.set_width(360.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(t("Building the queue", "Сборка очереди"))
+                            .strong()
+                            .size(15.0),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let chip = match mode {
+                            JobMode::PlayAll => t("in original order", "в исходном порядке"),
+                            JobMode::Shuffle => t("shuffle", "перемешать"),
+                        };
+                        ui.label(egui::RichText::new(chip).color(theme::muted()).size(11.0));
+                    });
+                });
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(&label).color(theme::muted()).size(12.5));
+                ui.add_space(14.0);
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 4.0),
+                    egui::Sense::hover(),
+                );
+                let radius = egui::CornerRadius::same(2);
+                ui.painter().rect_filled(rect, radius, theme::segmented_track());
+                let phase = ((ctx.input(|input| input.time) as f32) * 0.55) % 1.0;
+                let seg = rect.width() * 0.26;
+                let x = rect.left() - seg + (rect.width() + seg) * phase;
+                let seg_rect = egui::Rect::from_min_size(
+                    egui::pos2(x, rect.top()),
+                    egui::vec2(seg, rect.height()),
+                )
+                .intersect(rect);
+                if seg_rect.is_positive() {
+                    ui.painter().rect_filled(seg_rect, radius, theme::ACCENT);
+                }
+                ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label(crate::trf!("Collecting tracks… {} loaded", "Собираем треки… загружено {}", job.loaded));
+                    ui.label(
+                        egui::RichText::new(crate::trf!(
+                            "Collecting tracks… {} loaded",
+                            "Собираем треки… загружено {}",
+                            loaded
+                        ))
+                        .color(theme::muted())
+                        .size(12.0),
+                    );
                 });
-                ui.add_space(8.0);
-                if ui.button(t("Cancel", "Отмена")).clicked() {
-                    cancel = true;
-                }
+                ui.add_space(12.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button = egui::Button::new(
+                        egui::RichText::new(t("Cancel", "Отмена"))
+                            .color(theme::text())
+                            .size(12.5),
+                    )
+                    .fill(theme::hover())
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
+                    .corner_radius(egui::CornerRadius::same(9))
+                    .min_size(egui::vec2(92.0, 30.0));
+                    if ui.add(button).clicked() {
+                        cancel = true;
+                    }
+                });
             });
+        ctx.request_repaint_after(Duration::from_millis(50));
         if cancel {
             self.cancel_job();
         }
@@ -3999,7 +4945,7 @@ impl App {
                     .layout_no_wrap(
                         text.to_owned(),
                         egui::FontId::proportional(size),
-                        theme::TEXT,
+                        theme::text(),
                     )
                     .size()
                     .x
@@ -4031,9 +4977,9 @@ impl App {
             .fixed_pos(egui::pos2(x, y))
             .show(ctx, |ui| {
                 egui::Frame::NONE
-                    .fill(theme::PANEL)
+                    .fill(theme::panel())
                     .corner_radius(egui::CornerRadius::same(12))
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .shadow(theme::soft_shadow(18))
                     .inner_margin(egui::Margin::symmetric(12, 10))
                     .show(ui, |ui| {
@@ -4044,7 +4990,7 @@ impl App {
                             self,
                             &track_label,
                             11.0,
-                            theme::MUTED,
+                            theme::muted(),
                             false,
                             false,
                         );
@@ -4053,7 +4999,7 @@ impl App {
                             egui::vec2(ui.available_width(), 1.0),
                             egui::Sense::hover(),
                         );
-                        ui.painter().rect_filled(sep, egui::CornerRadius::ZERO, theme::BORDER);
+                        ui.painter().rect_filled(sep, egui::CornerRadius::ZERO, theme::border());
                         ui.add_space(6.0);
                         match &playlists {
                             None => {
@@ -4061,20 +5007,20 @@ impl App {
                                     ui.spinner();
                                     ui.label(
                                         egui::RichText::new(t("Loading playlists…", "Загружаем плейлисты…"))
-                                            .color(theme::MUTED)
+                                            .color(theme::muted())
                                             .size(11.5),
                                     );
                                 });
                             }
                             Some(Err(err)) => {
-                                ui.colored_label(theme::ERROR, err);
+                                ui.colored_label(theme::error(), err);
                             }
                             Some(Ok(list)) if list.is_empty() => {
                                 ui.label(
                                     egui::RichText::new(
                                         t("No playlists yet — create them in the Playlists tab", "Плейлистов нет — создайте их во вкладке «Плейлисты»"),
                                     )
-                                    .color(theme::MUTED)
+                                    .color(theme::muted())
                                     .size(11.5),
                                 );
                             }
@@ -4112,12 +5058,7 @@ impl App {
                                                     ui.painter().rect_filled(
                                                         rect.shrink2(egui::vec2(2.0, 1.0)),
                                                         egui::CornerRadius::same(8),
-                                                        egui::Color32::from_rgba_unmultiplied(
-                                                            30,
-                                                            31,
-                                                            36,
-                                                            (26.0 * t).round() as u8,
-                                                        ),
+                                                        theme::hover_tint((26.0 * t).round() as u8),
                                                     );
                                                 }
                                                 let text_rect = egui::Rect::from_min_max(
@@ -4138,7 +5079,7 @@ impl App {
                                                             self,
                                                             &label,
                                                             12.0,
-                                                            theme::TEXT,
+                                                            theme::text(),
                                                             false,
                                                             false,
                                                         );
@@ -4169,7 +5110,7 @@ impl App {
                                             if crate::ui::widgets::mini_action(
                                                 ui,
                                                 crate::ui::icons::Icon::ChevronDown,
-                                                theme::MUTED,
+                                                theme::muted(),
                                             )
                                             .on_hover_text(t("Scroll down", "Прокрутить вниз"))
                                             .clicked()
@@ -4179,7 +5120,7 @@ impl App {
                                             if crate::ui::widgets::mini_action(
                                                 ui,
                                                 crate::ui::icons::Icon::ChevronUp,
-                                                theme::MUTED,
+                                                theme::muted(),
                                             )
                                             .on_hover_text(t("Scroll up", "Прокрутить вверх"))
                                             .clicked()
@@ -4197,7 +5138,7 @@ impl App {
                                 ui.spinner();
                                 ui.label(
                                     egui::RichText::new(t("Adding…", "Добавляем…"))
-                                        .color(theme::MUTED)
+                                        .color(theme::muted())
                                         .size(11.0),
                                 );
                             });
@@ -4235,14 +5176,14 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_min_width(320.0);
-                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::muted()).small());
                 ui.add(
                     egui::TextEdit::singleline(&mut form.title)
                         .hint_text(t("My playlist", "Мой плейлист"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::muted()).small());
                 ui.add(
                     egui::TextEdit::multiline(&mut form.description)
                         .desired_rows(3)
@@ -4250,7 +5191,7 @@ impl App {
                 );
                 if let Some(err) = &form.error {
                     ui.add_space(4.0);
-                    ui.colored_label(theme::ERROR, err);
+                    ui.colored_label(theme::error(), err);
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -4285,9 +5226,9 @@ impl App {
             return;
         };
         let frame = egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(14))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .shadow(theme::soft_shadow(20))
             .inner_margin(egui::Margin::symmetric(18, 14));
         // The click that opened the modal lands on the fresh backdrop and would
@@ -4295,7 +5236,7 @@ impl App {
         let fresh = form.opened_at.elapsed() < Duration::from_millis(220);
         let modal = egui::Modal::new(egui::Id::new("playlist-edit-modal"))
             .frame(frame)
-            .backdrop_color(egui::Color32::from_black_alpha(36))
+            .backdrop_color(theme::backdrop())
             .show(ctx, |ui| {
                 let fade = (form.opened_at.elapsed().as_secs_f32() / 0.15).clamp(0.0, 1.0);
                 if fade < 1.0 {
@@ -4317,7 +5258,7 @@ impl App {
                         if widgets::mini_action(
                             ui,
                             crate::ui::icons::Icon::Close,
-                            theme::MUTED,
+                            theme::muted(),
                         )
                         .on_hover_text(t("Close", "Закрыть"))
                         .clicked()
@@ -4329,12 +5270,12 @@ impl App {
                 ui.add_space(4.0);
                 if form.delete_only {
                     ui.colored_label(
-                        theme::ERROR,
+                        theme::error(),
                         crate::trf!("Delete “{}”? This cannot be undone.", "Удалить «{}»? Это действие необратимо.", form.title.trim()),
                     );
                     if let Some(err) = &form.error {
                         ui.add_space(4.0);
-                        ui.colored_label(theme::ERROR, err);
+                        ui.colored_label(theme::error(), err);
                     }
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
@@ -4343,7 +5284,7 @@ impl App {
                                 .color(egui::Color32::WHITE)
                                 .strong(),
                         )
-                        .fill(theme::ERROR)
+                        .fill(theme::error())
                         .stroke(egui::Stroke::NONE);
                         if ui.add_enabled(!form.busy, delete).clicked() {
                             confirm_delete = true;
@@ -4354,12 +5295,12 @@ impl App {
                     });
                     return;
                 }
-                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Name", "Название")).color(theme::muted()).small());
                 ui.add(
                     egui::TextEdit::singleline(&mut form.title).desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::MUTED).small());
+                ui.label(egui::RichText::new(t("Description", "Описание")).color(theme::muted()).small());
                 ui.add(
                     egui::TextEdit::multiline(&mut form.description)
                         .desired_rows(3)
@@ -4368,10 +5309,10 @@ impl App {
                 ui.add_space(4.0);
                 ui.scope(|ui| {
                     let widgets = &mut ui.style_mut().visuals.widgets;
-                    widgets.inactive.bg_fill = theme::PANEL;
+                    widgets.inactive.bg_fill = theme::panel();
                     widgets.inactive.bg_stroke =
-                        egui::Stroke::new(1.0, theme::MUTED.gamma_multiply(0.55));
-                    widgets.hovered.bg_fill = theme::SURFACE;
+                        egui::Stroke::new(1.0, theme::muted().gamma_multiply(0.55));
+                    widgets.hovered.bg_fill = theme::surface();
                     widgets.hovered.bg_stroke =
                         egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.55));
                     ui.checkbox(
@@ -4381,7 +5322,7 @@ impl App {
                 });
                 if let Some(err) = &form.error {
                     ui.add_space(4.0);
-                    ui.colored_label(theme::ERROR, err);
+                    ui.colored_label(theme::error(), err);
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -4398,7 +5339,7 @@ impl App {
                 if form.confirm_delete {
                     ui.add_space(4.0);
                     ui.colored_label(
-                        theme::ERROR,
+                        theme::error(),
                         crate::trf!("Delete “{}”? This cannot be undone.", "Удалить «{}»? Это действие необратимо.", form.title.trim()),
                     );
                     ui.horizontal(|ui| {
@@ -4407,7 +5348,7 @@ impl App {
                                 .color(egui::Color32::WHITE)
                                 .strong(),
                         )
-                        .fill(theme::ERROR)
+                        .fill(theme::error())
                         .stroke(egui::Stroke::NONE);
                         if ui.add_enabled(!form.busy, delete).clicked() {
                             confirm_delete = true;
@@ -4422,7 +5363,7 @@ impl App {
                         .add_enabled(
                             !form.busy,
                             egui::Button::new(
-                                egui::RichText::new(t("Delete playlist", "Удалить плейлист")).color(theme::ERROR),
+                                egui::RichText::new(t("Delete playlist", "Удалить плейлист")).color(theme::error()),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(egui::Stroke::NONE),
@@ -4512,14 +5453,35 @@ impl eframe::App for App {
             }
         }
 
+        self.advance_theme(ui.ctx());
+        self.drain_tray(ui.ctx());
+        self.step_window_fade(ui.ctx());
+
         if ui.ctx().input(|input| input.viewport().close_requested()) {
-            self.persist_resume();
-            self.save_settings();
-            #[cfg(target_os = "windows")]
-            if crate::win::native::terminate_now() {
-                return;
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.closing.is_none() {
+                let action = if self.settings.ui.close_to_tray {
+                    CloseAction::Tray
+                } else {
+                    CloseAction::Quit
+                };
+                self.closing = Some(ClosingAnim {
+                    at: Instant::now(),
+                    action,
+                });
             }
-            std::process::exit(0);
+        }
+
+        if self.hidden {
+            while let Ok(event) = self.events_rx.try_recv() {
+                self.handle_event(event);
+            }
+            self.apply_hotkeys();
+            self.poll_playback();
+            self.update_discord();
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+            return;
         }
 
         while let Ok(event) = self.events_rx.try_recv() {
@@ -4535,6 +5497,28 @@ impl eframe::App for App {
         }) && !ui.ctx().egui_wants_keyboard_input();
         if space {
             self.toggle_playback();
+        }
+
+        // Arrow keys nudge the volume by 1%; Alt+Left/Right stay navigation.
+        let (vol_up, vol_down) = if ui.ctx().egui_wants_keyboard_input() {
+            (false, false)
+        } else {
+            ui.ctx().input(|input| {
+                let plain = input.modifiers == egui::Modifiers::NONE;
+                (
+                    plain
+                        && (input.key_pressed(egui::Key::ArrowUp)
+                            || input.key_pressed(egui::Key::ArrowRight)),
+                    plain
+                        && (input.key_pressed(egui::Key::ArrowDown)
+                            || input.key_pressed(egui::Key::ArrowLeft)),
+                )
+            })
+        };
+        if vol_up {
+            self.bump_volume(0.01);
+        } else if vol_down {
+            self.bump_volume(-0.01);
         }
 
         let (nav_back, nav_forward) = ui.ctx().input(|input| {
@@ -4554,6 +5538,14 @@ impl eframe::App for App {
 
         self.maybe_start_search();
         self.poll_playback();
+        // Reconcile with the website shortly after the window regains focus
+        // (or every ~25 s while it stays focused).
+        let focused = ui
+            .ctx()
+            .input(|input| input.viewport().focused.unwrap_or(false));
+        if focused && self.last_sync.elapsed() >= Duration::from_secs(20) {
+            self.start_site_sync(false);
+        }
         let actively_playing = self.engine.as_ref().is_some_and(|engine| {
             matches!(
                 engine.snapshot().state,
@@ -4575,6 +5567,7 @@ impl eframe::App for App {
         self.draw_playlist_form(ui.ctx());
         self.draw_playlist_edit(ui.ctx());
         self.draw_playlist_picker(ui.ctx());
+        self.draw_sign_out_confirm(ui.ctx());
         self.draw_toasts(ui);
         if !self.toasts.is_empty() {
             ui.ctx().request_repaint_after(Duration::from_millis(50));
@@ -4636,11 +5629,11 @@ fn nav_arrow(ui: &mut egui::Ui, icon: crate::ui::icons::Icon, enabled: bool) -> 
         },
     );
     let color = if !enabled {
-        theme::MUTED.gamma_multiply(0.45)
+        theme::muted().gamma_multiply(0.45)
     } else if response.hovered() {
-        theme::TEXT
+        theme::text()
     } else {
-        theme::MUTED
+        theme::muted()
     };
     icons::paint(
         ui,
@@ -4652,115 +5645,6 @@ fn nav_arrow(ui: &mut egui::Ui, icon: crate::ui::icons::Icon, enabled: bool) -> 
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
-    }
-}
-
-fn traffic_lights(ui: &mut egui::Ui) {
-    let colors = [
-        egui::Color32::from_rgb(255, 95, 86),
-        egui::Color32::from_rgb(255, 189, 46),
-        egui::Color32::from_rgb(39, 201, 63),
-    ];
-    // Laid out in a right-to-left scope, so the first allocated button lands on
-    // the right. Close and maximize are swapped compared to macOS: the green
-    // button sits on the left, the red one on the right.
-    for (index, color) in colors.into_iter().enumerate() {
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-        let center = rect.center();
-        let hovered = response.hovered();
-        ui.painter().circle_filled(
-            center,
-            7.0,
-            if hovered {
-                color
-            } else {
-                color.gamma_multiply(0.96)
-            },
-        );
-        let glyph = egui::Stroke::new(1.25, egui::Color32::from_black_alpha(190));
-        if hovered {
-            match index {
-            0 => {
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(-2.5, -2.5),
-                        center + egui::vec2(2.5, 2.5),
-                    ],
-                    glyph,
-                );
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(2.5, -2.5),
-                        center + egui::vec2(-2.5, 2.5),
-                    ],
-                    glyph,
-                );
-            }
-            1 => {
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(-2.7, 0.0),
-                        center + egui::vec2(2.7, 0.0),
-                    ],
-                    glyph,
-                );
-            }
-            _ => {
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(-2.8, 2.8),
-                        center + egui::vec2(2.8, -2.8),
-                    ],
-                    glyph,
-                );
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(2.8, -2.8),
-                        center + egui::vec2(0.9, -2.8),
-                    ],
-                    glyph,
-                );
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(2.8, -2.8),
-                        center + egui::vec2(2.8, -0.9),
-                    ],
-                    glyph,
-                );
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(-2.8, 2.8),
-                        center + egui::vec2(-0.9, 2.8),
-                    ],
-                    glyph,
-                );
-                ui.painter().line_segment(
-                    [
-                        center + egui::vec2(-2.8, 2.8),
-                        center + egui::vec2(-2.8, 0.9),
-                    ],
-                    glyph,
-                );
-            }
-            }
-        }
-        if response.clicked() {
-            match index {
-                0 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-                1 => {
-                    #[cfg(target_os = "windows")]
-                    let handled = crate::win::native::minimize();
-                    #[cfg(not(target_os = "windows"))]
-                    let handled = false;
-                    if !handled {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    }
-                }
-                _ => toggle_maximized(ui.ctx()),
-            }
-        }
-        ui.add_space(3.0);
     }
 }
 

@@ -2,7 +2,7 @@ use eframe::egui::{self, RichText};
 
 use crate::api::auth::SessionStatus;
 use crate::app::{App, Screen};
-use crate::config::{CacheRetention, DnsMode};
+use crate::config::{CacheRetention, DnsMode, RpcMode};
 use crate::i18n::{self, Language, t};
 use crate::ui::theme;
 use crate::ui::widgets;
@@ -20,10 +20,10 @@ impl App {
                     self.settings_interface(ui);
                     self.settings_account(ui);
                     self.settings_playback(ui);
-                    self.settings_network(ui);
                     self.settings_discord(ui);
-                    self.settings_hotkeys(ui);
                     self.settings_system(ui);
+                    self.settings_network(ui);
+                    self.settings_hotkeys(ui);
                     self.settings_updates(ui);
                     self.settings_about(ui);
                     ui.add_space(24.0);
@@ -38,7 +38,7 @@ impl App {
         ui.add_space(4.0);
         let mut language = self.settings.ui.language;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("Language", "Язык")).color(theme::MUTED));
+            ui.label(RichText::new(t("Language", "Язык")).color(theme::muted()));
             if crate::ui::widgets::segmented(
                 ui,
                 &mut language,
@@ -58,7 +58,7 @@ impl App {
                 "Auto follows the Windows interface language; non-Cyrillic locales get English.",
                 "Авто следует языку Windows; для некириллических локалей включается английский.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
     }
@@ -78,11 +78,11 @@ impl App {
                         user.followers_count,
                         user.track_count
                     ))
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
             }
             None => {
-                ui.label(RichText::new(t("Not connected", "Не подключено")).color(theme::MUTED));
+                ui.label(RichText::new(t("Not connected", "Не подключено")).color(theme::muted()));
             }
         }
         let status = match self.session.status() {
@@ -101,7 +101,7 @@ impl App {
                 t("Session: sign-in required", "Сессия: требуется повторный вход").to_string()
             }
         };
-        ui.label(RichText::new(status).color(theme::MUTED).small());
+        ui.label(RichText::new(status).color(theme::muted()).small());
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -109,8 +109,23 @@ impl App {
                 if ui.button(t("Refresh profile", "Обновить профиль")).clicked() {
                     self.spawn_fetch_me();
                 }
+                let sync = if self.sync_running {
+                    t("Syncing…", "Синхронизируем…")
+                } else {
+                    t("Sync with the website", "Синхронизировать с сайтом")
+                };
+                if ui
+                    .add_enabled(!self.sync_running, egui::Button::new(sync))
+                    .on_hover_text(t(
+                        "Pull in likes, followings and playlists made on soundcloud.com",
+                        "Подтянуть лайки, подписки и плейлисты, сделанные на soundcloud.com",
+                    ))
+                    .clicked()
+                {
+                    self.start_site_sync(true);
+                }
                 if ui.button(t("Sign out", "Выйти")).clicked() {
-                    self.logout();
+                    self.sign_out_ask = Some(std::time::Instant::now());
                 }
             } else if ui.button(t("Sign in", "Войти")).clicked() {
                 self.go(Screen::Connect);
@@ -155,7 +170,7 @@ impl App {
                 "The cache size applies after restarting the app.",
                 "Размер кэша применится после перезапуска приложения.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
         ui.add_space(4.0);
@@ -168,7 +183,7 @@ impl App {
                     "Deletes downloaded audio from the local cache",
                     "Удалит скачанные аудиофайлы из локального кэша",
                 ))
-                .color(theme::MUTED)
+                .color(theme::muted())
                 .small(),
             );
         });
@@ -179,7 +194,7 @@ impl App {
                     "Auto-delete cached audio older than:",
                     "Автоудаление кэша старше:",
                 ))
-                .color(theme::MUTED)
+                .color(theme::muted())
                 .size(12.5),
             );
             let changed = widgets::segmented(
@@ -197,15 +212,15 @@ impl App {
                 self.purge_old_cache();
             }
         });
-        if ui
-            .checkbox(
-                &mut self.settings.playback.resume_enabled,
-                t(
-                    "Resume from the last position on startup",
-                    "Продолжать с места остановки при запуске",
-                ),
-            )
-            .changed()
+        if widgets::checkbox(
+            ui,
+            &mut self.settings.playback.resume_enabled,
+            t(
+                "Resume from the last position on startup",
+                "Продолжать с места остановки при запуске",
+            ),
+        )
+        .changed()
         {
             if !self.settings.playback.resume_enabled {
                 self.settings.playback.resume = None;
@@ -224,7 +239,7 @@ impl App {
         let mut changed = false;
         let mut dns = self.settings.network.dns_mode;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("DNS").color(theme::MUTED));
+            ui.label(RichText::new("DNS").color(theme::muted()));
             if crate::ui::widgets::segmented(
                 ui,
                 &mut dns,
@@ -242,21 +257,21 @@ impl App {
                 .hint_text("https://1.1.1.1/dns-query")
                 .desired_width(320.0),
         );
-        if ui
-            .checkbox(
-                &mut self.settings.network.prefer_ipv4,
-                t("Prefer IPv4", "Предпочитать IPv4"),
-            )
-            .changed()
+        if widgets::checkbox(
+            ui,
+            &mut self.settings.network.prefer_ipv4,
+            t("Prefer IPv4", "Предпочитать IPv4"),
+        )
+        .changed()
         {
             changed = true;
         }
-        if ui
-            .checkbox(
-                &mut self.settings.network.proxy_enabled,
-                t("Use a proxy", "Использовать прокси"),
-            )
-            .changed()
+        if widgets::checkbox(
+            ui,
+            &mut self.settings.network.proxy_enabled,
+            t("Use a proxy", "Использовать прокси"),
+        )
+        .changed()
         {
             changed = true;
         }
@@ -273,7 +288,7 @@ impl App {
                 "Network changes take effect after a restart.",
                 "Изменения сети вступают в силу после перезапуска.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
 
@@ -299,14 +314,14 @@ impl App {
                             } else {
                                 t("problem", "проблема")
                             })
-                            .color(if ok { theme::SELECT } else { theme::ERROR }),
+                            .color(if ok { theme::select() } else { theme::error() }),
                         );
                         if let Some(status) = report.status {
-                            ui.label(RichText::new(format!("HTTP {status}")).color(theme::MUTED));
+                            ui.label(RichText::new(format!("HTTP {status}")).color(theme::muted()));
                         }
                         ui.label(
                             RichText::new(crate::trf!("{} ms", "{} мс", report.ms))
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                     });
                     if !report.doh_ips.is_empty() {
@@ -320,7 +335,7 @@ impl App {
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             ))
-                            .color(theme::MUTED)
+                            .color(theme::muted())
                             .small(),
                         );
                     }
@@ -336,12 +351,12 @@ impl App {
                                     .collect::<Vec<_>>()
                                     .join(", ")
                             ))
-                            .color(theme::ERROR)
+                            .color(theme::error())
                             .small(),
                         );
                     }
                     if let Some(err) = &report.error {
-                        ui.label(RichText::new(err).color(theme::ERROR).small());
+                        ui.label(RichText::new(err).color(theme::error()).small());
                     }
                 });
             }
@@ -355,36 +370,78 @@ impl App {
         ui.label(RichText::new("Discord Rich Presence").strong());
         ui.add_space(4.0);
 
-        let changed = ui
-            .checkbox(
-                &mut self.settings.discord.enabled,
-                t(
-                    "Show what I'm listening to (like Spotify)",
-                    "Показывать, что я слушаю (как в Spotify)",
-                ),
-            )
-            .changed();
+        let changed = widgets::checkbox(
+            ui,
+            &mut self.settings.discord.enabled,
+            t(
+                "Show what I'm listening to (like Spotify)",
+                "Показывать, что я слушаю (как в Spotify)",
+            ),
+        )
+        .changed();
         if changed {
+            self.save_settings();
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t("Status line", "Строка статуса"))
+                    .color(theme::muted())
+                    .size(12.5),
+            );
+            let mut mode = self.settings.discord.mode;
+            if widgets::segmented(
+                ui,
+                &mut mode,
+                &[
+                    (RpcMode::Artist, t("Artist", "Артист")),
+                    (RpcMode::Track, t("Track", "Трек")),
+                    (RpcMode::Both, t("Both", "Оба")),
+                ],
+            ) {
+                self.settings.discord.mode = mode;
+                self.discord_key = None;
+                self.save_settings();
+            }
+            widgets::new_badge(ui);
+        });
+        if widgets::checkbox_new(
+            ui,
+            &mut self.settings.discord.website_button,
+            t(
+                "Show a “Website” button linking to the ex/cloud repository",
+                "Показывать кнопку «Website» со ссылкой на репозиторий ex/cloud",
+            ),
+        )
+        .changed()
+        {
+            self.discord_key = None;
             self.save_settings();
         }
         ui.label(
             RichText::new(t(
                 "A shared Application ID is built in, so you don't need to register an app in \
-                 Discord — just have the Discord client running on this PC. The “Listening to \
-                 ex/cloud” status appears during playback with the track, artist and progress, \
-                 and disappears when paused. If activity sharing is disabled in Discord \
+                 Discord — just have the Discord client running on this PC. During playback the \
+                 compact status shows the line chosen above, and the profile card shows the \
+                 track, artist and progress. With the “Website” option on, a separate “Website” \
+                 button appears under the listening lines and opens the ex/cloud repository. \
+                 Discord shows custom activity buttons only to other users — your own profile \
+                 never renders them. If activity sharing is disabled in Discord \
                  privacy settings, others won't see it — enable “Display current activity as a \
                  status message”. For a custom build, set EXCLOUD_DISCORD_CLIENT_ID at compile \
                  time.",
                 "В сборку встроен общий Application ID, поэтому регистрировать приложение в \
                  Discord не нужно — достаточно запущенного клиента Discord на этом компьютере. \
-                 Статус «Слушает ex/cloud» появляется во время воспроизведения и показывает \
-                 трек, артиста и прогресс, а на паузе убирается. Если в Discord в настройках \
-                 конфиденциальности выключен показ игровой активности, статус не будет виден \
-                 другим — включите «Отображать текущую игру как статус». Для собственной сборки \
-                 ID задаётся переменной EXCLOUD_DISCORD_CLIENT_ID при компиляции.",
+                 Во время воспроизведения компактный статус показывает строку, выбранную выше, а \
+                 карточка профиля — трек, артиста и прогресс. При включённой опции «Website» под \
+                 строками прослушивания появляется отдельная кнопка «Website», которая открывает \
+                 репозиторий ex/cloud. Discord показывает кнопки активности только другим \
+                 пользователям — в своём профиле их не видно. Если в Discord в \
+                 настройках конфиденциальности выключен показ игровой активности, статус не будет \
+                 виден другим — включите «Отображать текущую игру как статус». Для собственной \
+                 сборки ID задаётся переменной EXCLOUD_DISCORD_CLIENT_ID при компиляции.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
     }
@@ -394,12 +451,12 @@ impl App {
         ui.separator();
         ui.add_space(10.0);
         ui.label(RichText::new(t("Hotkeys", "Клавиши")).strong());
-        if ui
-            .checkbox(
-                &mut self.settings.hotkeys.enabled,
-                t("Global hotkeys", "Глобальные горячие клавиши"),
-            )
-            .changed()
+        if widgets::checkbox(
+            ui,
+            &mut self.settings.hotkeys.enabled,
+            t("Global hotkeys", "Глобальные горячие клавиши"),
+        )
+        .changed()
         {
             self.save_settings();
         }
@@ -412,7 +469,7 @@ impl App {
                  следующий трек (если Fn отдаёт скан-код). Надёжный вариант: \
                  Ctrl+Alt+D и Ctrl+Alt+S. Переключение применяется после перезапуска.",
             ))
-            .color(theme::MUTED),
+            .color(theme::muted()),
         );
     }
 
@@ -422,16 +479,32 @@ impl App {
         ui.add_space(10.0);
         ui.label(RichText::new(t("System", "Система")).strong());
         ui.add_space(4.0);
+        if widgets::checkbox_new(
+            ui,
+            &mut self.settings.ui.close_to_tray,
+            t(
+                "Closing the window keeps the app running in the tray",
+                "Закрытие окна оставляет приложение работать в трее",
+            ),
+        )
+        .on_hover_text(t(
+            "Playback keeps going; the tray icon menu restores or quits the app",
+            "Воспроизведение продолжается; меню иконки в трее вернёт или закроет приложение",
+        ))
+        .changed()
+        {
+            self.save_settings();
+        }
         let enabled = self
             .autostart
             .unwrap_or_else(|| crate::win::native::autostart_enabled());
         let mut autostart = enabled;
-        if ui
-            .checkbox(
-                &mut autostart,
-                t("Launch at Windows sign-in", "Запускать при входе в Windows"),
-            )
-            .changed()
+        if widgets::checkbox(
+            ui,
+            &mut autostart,
+            t("Launch at Windows sign-in", "Запускать при входе в Windows"),
+        )
+        .changed()
         {
             if crate::win::native::set_autostart(autostart) {
                 self.autostart = Some(autostart);
@@ -450,7 +523,7 @@ impl App {
             }
             ui.label(
                 RichText::new(self.paths.data_dir.display().to_string())
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .small(),
             );
         });
@@ -470,11 +543,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(crate::trf!("Version {}", "Версия {}", current))
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             if self.update.checking {
                 ui.spinner();
-                ui.label(RichText::new(t("Checking…", "Проверяем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Checking…", "Проверяем…")).color(theme::muted()));
             } else if let Some(version) = &latest {
                 let text = if newer {
                     crate::trf!(
@@ -485,11 +558,11 @@ impl App {
                 } else {
                     t("you are up to date", "у вас последняя версия").to_string()
                 };
-                ui.label(RichText::new(text).color(theme::MUTED));
+                ui.label(RichText::new(text).color(theme::muted()));
             }
         });
         if let Some(err) = &self.update.error {
-            ui.label(RichText::new(err.clone()).color(theme::ERROR).small());
+            ui.label(RichText::new(err.clone()).color(theme::error()).small());
         }
         if let Some(progress) = self.update.progress {
             ui.add_space(6.0);
@@ -503,7 +576,7 @@ impl App {
                     "The update installs in place and the app restarts by itself; settings, cache and the session are kept.",
                     "Обновление установится на месте, приложение перезапустится само; настройки, кеш и сессия сохранятся.",
                 ))
-                .color(theme::MUTED)
+                .color(theme::muted())
                 .small(),
             );
         } else {
@@ -545,7 +618,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     ui.label(RichText::new("ex").strong().size(22.0).color(theme::ACCENT));
-                    ui.label(RichText::new("/cloud").strong().size(22.0).color(theme::TEXT));
+                    ui.label(RichText::new("/cloud").strong().size(22.0).color(theme::text()));
                 });
                 ui.add_space(2.0);
                 ui.label(
@@ -555,7 +628,7 @@ impl App {
                         "Неофициальный клиент SoundCloud для Windows: лента, лайки, \
                          плейлисты, поиск и полноценный HLS-плеер.",
                     ))
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -566,12 +639,12 @@ impl App {
                         t("no Electron", "без Electron"),
                     ] {
                         egui::Frame::NONE
-                            .fill(theme::PANEL)
+                            .fill(theme::panel())
                             .corner_radius(egui::CornerRadius::same(8))
-                            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                            .stroke(egui::Stroke::new(1.0, theme::border()))
                             .inner_margin(egui::Margin::symmetric(8, 3))
                             .show(ui, |ui| {
-                                ui.label(RichText::new(chip).color(theme::MUTED).size(11.0));
+                                ui.label(RichText::new(chip).color(theme::muted()).size(11.0));
                             });
                     }
                 });
@@ -582,9 +655,25 @@ impl App {
                         "Версия {}",
                         env!("CARGO_PKG_VERSION")
                     ))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .small(),
                 );
+                ui.add_space(10.0);
+                let link = |ui: &mut egui::Ui, label: &str, url: &str| {
+                    let response = ui.add(
+                        egui::Label::new(RichText::new(label).size(12.5).color(theme::ACCENT))
+                            .sense(egui::Sense::click()),
+                    );
+                    if response.clicked() {
+                        crate::win::native::open_url(url);
+                    }
+                    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                };
+                ui.horizontal(|ui| {
+                    link(ui, "Telegram", "https://t.me/exclou");
+                    ui.label(RichText::new("·").color(theme::muted()).small());
+                    link(ui, "GitHub", "https://github.com/mayripia/excloud");
+                });
             })
             .response;
         if std::mem::take(&mut self.about_focus) {

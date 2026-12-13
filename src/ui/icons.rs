@@ -28,6 +28,8 @@ pub enum Icon {
     ChevronDown,
     Pencil,
     Trash,
+    Sun,
+    Moon,
     Close,
 }
 
@@ -211,6 +213,63 @@ pub fn paint(ui: &egui::Ui, rect: Rect, icon: Icon, color: Color32) {
                 vec![pt(0.2, 0.38), pt(0.5, 0.66), pt(0.8, 0.38)],
                 stroke,
             ));
+        }
+        Icon::Sun => {
+            painter.circle_filled(center, size * 0.155, color);
+            for k in 0..8 {
+                let angle = k as f32 * std::f32::consts::TAU / 8.0;
+                let (sin, cos) = angle.sin_cos();
+                let from = center + Vec2::new(cos, sin) * (size * 0.26);
+                let to = center + Vec2::new(cos, sin) * (size * 0.37);
+                painter.line_segment([from, to], Stroke::new(1.7, color));
+            }
+        }
+        Icon::Moon => {
+            // Crescent: an outer disc minus an offset inner disc, built from
+            // thin horizontal slices so the fill ignores polygon convexity.
+            let ow = rect.left() + 0.47 * rect.width();
+            let oy = rect.top() + 0.50 * rect.height();
+            let orad = size * 0.34;
+            let iw = rect.left() + 0.67 * rect.width();
+            let iy = rect.top() + 0.38 * rect.height();
+            let irad = size * 0.29;
+            let rows = 28;
+            let slice = |y0: f32, y1: f32, xa: f32, xb: f32| {
+                if xb > xa {
+                    painter.rect_filled(
+                        Rect::from_min_max(Pos2::new(xa, y0), Pos2::new(xb, y1)),
+                        egui::CornerRadius::ZERO,
+                        color,
+                    );
+                }
+            };
+            for k in 0..rows {
+                let y0 = oy - orad + (2.0 * orad) * k as f32 / rows as f32;
+                let y1 = oy - orad + (2.0 * orad) * (k as f32 + 1.0) / rows as f32;
+                let ym = 0.5 * (y0 + y1);
+                let dy = ym - oy;
+                if dy.abs() >= orad {
+                    continue;
+                }
+                let half = (orad * orad - dy * dy).sqrt();
+                let (mut a, mut b) = (ow - half, ow + half);
+                let idy = ym - iy;
+                if idy.abs() < irad {
+                    let ihalf = (irad * irad - idy * idy).sqrt();
+                    let (ia, ib) = (iw - ihalf, iw + ihalf);
+                    if ia <= a && ib >= b {
+                        continue;
+                    } else if ia <= a {
+                        a = ib;
+                    } else if ib >= b {
+                        b = ia;
+                    } else {
+                        slice(y0, y1, a, ia);
+                        a = ib;
+                    }
+                }
+                slice(y0, y1, a, b);
+            }
         }
         Icon::Pencil => {
             painter.add(Shape::line(

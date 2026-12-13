@@ -230,6 +230,104 @@ pub fn wake_window() {
     }
 }
 
+fn ex_style(hwnd: HWND) -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW};
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) }
+}
+
+fn set_ex_style(hwnd: HWND, style: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, SetWindowLongPtrW};
+    unsafe {
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+}
+
+/// Constant-alpha fade for the whole window. The layered style is enabled on
+/// first use; the swapchain keeps painting normally underneath.
+pub fn set_window_alpha(alpha: u8) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LWA_ALPHA, SetLayeredWindowAttributes, WS_EX_LAYERED,
+    };
+    let Some(hwnd) = app_window() else {
+        return;
+    };
+    unsafe {
+        let style = ex_style(hwnd);
+        if style & WS_EX_LAYERED.0 as isize == 0 {
+            set_ex_style(hwnd, style | WS_EX_LAYERED.0 as isize);
+        }
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), alpha, LWA_ALPHA);
+    }
+}
+
+/// Hides the window into the notification area without telling winit, so the
+/// event loop keeps servicing repaints (audio, hotkeys and end-of-track keep
+/// working). Drops it from the taskbar and Alt+Tab and makes it click-through.
+pub fn enter_tray() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SetLayeredWindowAttributes, SetWindowPos, WS_EX_APPWINDOW, WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+    let Some(hwnd) = app_window() else {
+        return;
+    };
+    unsafe {
+        let style = ex_style(hwnd);
+        set_ex_style(
+            hwnd,
+            (style
+                | WS_EX_LAYERED.0 as isize
+                | WS_EX_TOOLWINDOW.0 as isize
+                | WS_EX_TRANSPARENT.0 as isize)
+                & !(WS_EX_APPWINDOW.0 as isize),
+        );
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 0, windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Undoes `enter_tray` and brings the window back. The caller fades it in by
+/// starting from alpha 0.
+pub fn leave_tray() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+        SetLayeredWindowAttributes, SetWindowPos, ShowWindow, WS_EX_APPWINDOW,
+        WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, SW_SHOW,
+    };
+    let Some(hwnd) = app_window() else {
+        return;
+    };
+    unsafe {
+        let style = ex_style(hwnd);
+        set_ex_style(
+            hwnd,
+            (style & !(WS_EX_TOOLWINDOW.0 as isize | WS_EX_TRANSPARENT.0 as isize))
+                | WS_EX_APPWINDOW.0 as isize,
+        );
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, windows::Win32::UI::WindowsAndMessaging::LWA_ALPHA);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
+        );
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow(hwnd);
+    }
+}
+
 const AUTOSTART_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_VALUE: &str = "ex-cloud";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -262,4 +360,15 @@ pub fn set_autostart(enabled: bool) -> bool {
         .output()
         .map(|out| out.status.success())
         .unwrap_or(false)
+}
+
+/// Opens the URL with the user's default browser / registered handler.
+pub fn open_url(url: &str) {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let op = windows::core::HSTRING::from("open");
+    let file = windows::core::HSTRING::from(url);
+    unsafe {
+        ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
+    }
 }

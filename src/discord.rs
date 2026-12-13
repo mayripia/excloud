@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::config::RpcMode;
+
 /// A Discord application ID baked in at build time. One public application
 /// registered by the distributor serves every installation: end users only
 /// need Discord running and nothing to create. Override with
@@ -24,6 +26,8 @@ pub enum Update {
         client_id: String,
         title: String,
         artist: String,
+        mode: RpcMode,
+        website: bool,
         artwork: Option<String>,
         duration_ms: u64,
         position_ms: u64,
@@ -88,6 +92,8 @@ fn run(rx: Receiver<Update>) {
             client_id,
             title,
             artist,
+            mode,
+            website,
             artwork,
             duration_ms,
             position_ms,
@@ -98,7 +104,7 @@ fn run(rx: Receiver<Update>) {
         };
 
         let key = format!(
-            "{client_id}\u{1f}{title}\u{1f}{artist}\u{1f}{position_ms}"
+            "{client_id}\u{1f}{title}\u{1f}{artist}\u{1f}{mode:?}\u{1f}{website}\u{1f}{position_ms}"
         );
 
         let needs_connect = match &conn {
@@ -134,13 +140,29 @@ fn run(rx: Receiver<Update>) {
         let now = now_ms();
         let start = now.saturating_sub(*position_ms) as i64;
         let end = start + *duration_ms as i64;
+        // The compact line next to the username (the activity title). The
+        // listener picks how the track is summarised there.
+        let status = match mode {
+            RpcMode::Artist => format!("{artist} - ex/cloud"),
+            RpcMode::Track => format!("{title} - ex/cloud"),
+            RpcMode::Both => format!("{title} - {artist}"),
+        };
         let mut activity = json!({
             "type": 2,
-            "name": format!("{artist} - ex/cloud"),
+            "name": status,
             "details": title,
             "state": artist,
             "instance": true,
         });
+        if *website {
+            const LINK: &str = "https://github.com/mayripia/excloud";
+            // A real button under the listening lines of the profile card.
+            // Discord keeps the track/artist lines plain and renders up to two
+            // custom buttons beneath them.
+            activity["buttons"] = json!([
+                { "label": "Website", "url": LINK }
+            ]);
+        }
         if *playing {
             activity["timestamps"] = json!({ "start": start, "end": end });
         }

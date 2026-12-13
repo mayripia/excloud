@@ -26,7 +26,7 @@ impl App {
                             "Sign-in uses cookies from your browser — there is no built-in browser and no password.",
                             "Вход выполняется через cookies из браузера — встроенного браузера и пароля нет.",
                         ))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
 
                     ui.add_space(14.0);
@@ -98,13 +98,13 @@ impl App {
                             "Optional — if your browser has no refresh token, sign-in still works until oauth_token expires.",
                             "Необязательно — если refresh-токена в браузере нет, вход проработает до истечения oauth_token.",
                         ))
-                        .color(theme::MUTED)
+                        .color(theme::muted())
                         .small(),
                     );
 
                     if let Some(err) = &self.login.error {
                         ui.add_space(6.0);
-                        ui.colored_label(theme::ERROR, err);
+                        ui.colored_label(theme::error(), err);
                     }
 
                     ui.add_space(10.0);
@@ -122,7 +122,7 @@ impl App {
                         }
                         if self.login.busy {
                             ui.spinner();
-                            ui.label(RichText::new(t("Checking the token…", "Проверяем токен…")).color(theme::MUTED));
+                            ui.label(RichText::new(t("Checking the token…", "Проверяем токен…")).color(theme::muted()));
                         }
                     });
 
@@ -134,7 +134,7 @@ impl App {
                             "Важно: oauth_refresh_token одноразовый и ротируется при каждом обновлении сессии. \
                              Поэтому входите в приватном окне — иначе обычная сессия браузера может разлогиниться.",
                         ))
-                        .color(theme::MUTED)
+                        .color(theme::muted())
                         .small(),
                     );
                 });
@@ -205,7 +205,7 @@ fn valid_mark(ui: &mut egui::Ui, ok: bool) {
             center + egui::vec2(-1.2, 3.2),
             center + egui::vec2(4.2, -3.4),
         ],
-        egui::Stroke::new(2.0, theme::SUCCESS),
+        egui::Stroke::new(2.0, theme::success()),
     ));
 }
 

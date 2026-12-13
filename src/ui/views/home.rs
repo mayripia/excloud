@@ -56,7 +56,7 @@ impl App {
                 "Playback queue and live audio spectrum",
                 "Очередь воспроизведения и живой спектр звука",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
         ui.add_space(10.0);
@@ -94,9 +94,9 @@ impl App {
         let live = !pending && matches!(state, PlayState::Playing | PlayState::Buffering);
 
         egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(18))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .inner_margin(egui::Margin::symmetric(18, 16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -120,7 +120,7 @@ impl App {
                             ui.painter().rect_filled(
                                 rect,
                                 egui::CornerRadius::same(16),
-                                theme::SURFACE,
+                                theme::surface(),
                             );
                             let icon_rect =
                                 egui::Rect::from_center_size(rect.center(), egui::vec2(32.0, 32.0));
@@ -128,7 +128,7 @@ impl App {
                                 ui,
                                 icon_rect,
                                 crate::ui::icons::Icon::Waveform,
-                                theme::MUTED,
+                                theme::muted(),
                             );
                         }
                     }
@@ -150,7 +150,7 @@ impl App {
                                     self,
                                     &track.title,
                                     title_size,
-                                    theme::TEXT,
+                                    theme::text(),
                                     true,
                                     false,
                                 );
@@ -159,7 +159,7 @@ impl App {
                                     self,
                                     &track.artist,
                                     13.5,
-                                    theme::MUTED,
+                                    theme::muted(),
                                     false,
                                     false,
                                 );
@@ -194,14 +194,14 @@ impl App {
                                     RichText::new(t("Nothing playing", "Ничего не играет"))
                                         .strong()
                                         .size(18.0)
-                                        .color(theme::TEXT),
+                                        .color(theme::text()),
                                 );
                                 ui.label(
                                     RichText::new(t(
                                         "Start a track — the queue and spectrum will appear here",
                                         "Включите трек — здесь появится очередь и спектр",
                                     ))
-                                    .color(theme::MUTED)
+                                    .color(theme::muted())
                                     .size(12.0),
                                 );
                             }
@@ -238,7 +238,7 @@ impl App {
         for (index, value) in bands.iter().enumerate() {
             let (level, color) = if frozen.is_some() {
                 let level = value.clamp(0.0, 1.0);
-                (level, theme::MUTED.gamma_multiply(0.30 + 0.45 * level))
+                (level, theme::muted().gamma_multiply(0.30 + 0.45 * level))
             } else if live || decayed {
                 let level = value.clamp(0.0, 1.0).powf(0.75);
                 (
@@ -251,7 +251,7 @@ impl App {
                     + 0.16 * (t * 13.0).sin().abs()
                     + 0.08 * (t * 37.0 + 1.3).sin().abs())
                 .clamp(0.0, 1.0);
-                (level, theme::MUTED.gamma_multiply(0.16 + 0.14 * level))
+                (level, theme::muted().gamma_multiply(0.16 + 0.14 * level))
             };
             let bar_height = 2.0 + level * (rect.height() - 4.0);
             let x = rect.left() + index as f32 * (bar_width + gap);
@@ -313,7 +313,7 @@ impl App {
             ui.label(RichText::new(t("Queue", "Очередь")).strong().size(16.0));
             ui.label(
                 RichText::new(format!("{total} {}", tracks_word(total)))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .size(11.5),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -340,23 +340,23 @@ impl App {
         let items = self.queue.ordered_from_current(120);
         if items.is_empty() {
             egui::Frame::NONE
-                .fill(theme::PANEL)
+                .fill(theme::panel())
                 .corner_radius(egui::CornerRadius::same(16))
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                .stroke(egui::Stroke::new(1.0, theme::border()))
                 .inner_margin(egui::Margin::symmetric(18, 16))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t("The queue is empty", "Очередь пуста"))
                             .strong()
                             .size(14.0)
-                            .color(theme::TEXT),
+                            .color(theme::text()),
                     );
                     ui.label(
                         RichText::new(t(
                             "Start a track from the feed, search or a playlist — the queue will appear here.",
                             "Запустите трек из ленты, поиска или плейлиста — очередь появится здесь.",
                         ))
-                        .color(theme::MUTED)
+                        .color(theme::muted())
                         .size(11.5),
                     );
                 });

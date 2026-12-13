@@ -18,7 +18,7 @@ impl App {
                 "What's new from the artists you follow",
                 "Что нового у тех, кого вы слушаете",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
         ui.add_space(8.0);
@@ -27,13 +27,13 @@ impl App {
             self.load_feed_next();
         }
         if let Some(err) = &self.feed.tracks.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if self.feed.tracks.items.is_empty() {
             if self.feed.tracks.loading {
                 ui.spinner();
             } else if self.feed.tracks.started && self.feed.tracks.error.is_none() {
-                ui.label(RichText::new(t("The feed is empty", "Лента пуста")).color(theme::MUTED));
+                ui.label(RichText::new(t("The feed is empty", "Лента пуста")).color(theme::muted()));
             }
             return;
         }
@@ -60,7 +60,7 @@ impl App {
         if self.feed.tracks.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }

@@ -25,17 +25,20 @@ fn paint_row(ui: &egui::Ui, rect: egui::Rect, id: egui::Id, hovered: bool) -> bo
         ui.painter().rect_filled(
             rect.shrink2(egui::vec2(2.0, 2.0)),
             CornerRadius::same(theme::RADIUS_CONTROL),
-            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (24.0 * t).round() as u8),
+            theme::hover_tint((24.0 * t).round() as u8),
         );
     }
     hovered
 }
 
 fn row_divider(ui: &egui::Ui, rect: egui::Rect) {
+    // Centered in the gap between rows, so the hover highlight keeps equal
+    // room to the divider above and below it.
+    let gap = ui.spacing().item_spacing.y;
     ui.painter().hline(
         rect.x_range().shrink(12.0),
-        rect.bottom() - 0.5,
-        egui::Stroke::new(1.0, theme::BORDER),
+        rect.bottom() + gap * 0.5 - 0.5,
+        egui::Stroke::new(1.0, theme::border()),
     );
 }
 
@@ -52,7 +55,7 @@ pub fn artwork(app: &mut App, ui: &mut egui::Ui, url: Option<&str>, size: f32, f
         None => {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(9), theme::HOVER);
+                .rect_filled(rect, CornerRadius::same(9), theme::hover());
             let letter = fallback
                 .chars()
                 .find(|c| !c.is_whitespace())
@@ -64,7 +67,7 @@ pub fn artwork(app: &mut App, ui: &mut egui::Ui, url: Option<&str>, size: f32, f
                         egui::Align2::CENTER_CENTER,
                         letter,
                         egui::FontId::proportional(size * 0.4),
-                        theme::MUTED,
+                        theme::muted(),
                     );
                 }
                 None => {
@@ -72,7 +75,7 @@ pub fn artwork(app: &mut App, ui: &mut egui::Ui, url: Option<&str>, size: f32, f
                         rect.center(),
                         Vec2::splat(size * 0.45),
                     );
-                    icons::paint(ui, icon_rect, Icon::Library, theme::MUTED);
+                    icons::paint(ui, icon_rect, Icon::Library, theme::muted());
                 }
             }
         }
@@ -205,7 +208,7 @@ fn track_row_inner(
                 app,
                 &track.title,
                 14.5,
-                if current.is_some() { theme::ACCENT } else { theme::TEXT },
+                if current.is_some() { theme::ACCENT } else { theme::text() },
                 true,
                 true,
             );
@@ -215,7 +218,7 @@ fn track_row_inner(
                 track.artist.clone()
             };
             let artist_rect =
-                rich_text(ui, app, &artist, 12.5, theme::MUTED, false, true);
+                rich_text(ui, app, &artist, 12.5, theme::muted(), false, true);
             let label = ui.interact(
                 artist_rect,
                 row_id.with("artist"),
@@ -226,7 +229,7 @@ fn track_row_inner(
                 ui.painter().hline(
                     label.rect.x_range(),
                     label.rect.bottom() - 1.0,
-                    egui::Stroke::new(1.0, theme::MUTED),
+                    egui::Stroke::new(1.0, theme::muted()),
                 );
             }
             artist_click = track.user_id != 0 && label.clicked();
@@ -244,10 +247,10 @@ fn track_row_inner(
                 egui::Align2::RIGHT_CENTER,
                 fmt_duration(track.duration_ms),
                 egui::FontId::proportional(11.0),
-                theme::MUTED,
+                theme::muted(),
             );
             if !track.playable {
-                ui.label(RichText::new(t("unavailable", "недоступен")).color(theme::ERROR).small());
+                ui.label(RichText::new(t("unavailable", "недоступен")).color(theme::error()).small());
             }
             let (eq_rect, _) =
                 ui.allocate_exact_size(egui::vec2(17.0, 26.0), egui::Sense::hover());
@@ -255,10 +258,10 @@ fn track_row_inner(
             // the current frame and paints it grey in the same frame, so the
             // animation never keeps running through the audio fade.
             if let Some(levels) = frozen {
-                paint_bars(ui, eq_rect, levels, theme::MUTED);
+                paint_bars(ui, eq_rect, levels, theme::muted());
             } else if let Some(state) = current {
                 let (levels, color) = if state == PlayState::Paused {
-                    ([6.6, 8.2, 7.3], theme::MUTED)
+                    ([6.6, 8.2, 7.3], theme::muted())
                 } else {
                     (eq_levels(ui.input(|input| input.time) as f32), theme::ACCENT)
                 };
@@ -268,18 +271,18 @@ fn track_row_inner(
                 ui,
                 (hovered || liked)
                     .then_some(if liked { Icon::HeartFilled } else { Icon::Heart }),
-                if liked { theme::ACCENT } else { theme::MUTED },
+                if liked { theme::ACCENT } else { theme::muted() },
             );
             if hovered || liked {
                 like_click = heart.clicked();
             }
-            let plus = mini_slot(ui, hovered.then_some(Icon::Plus), theme::MUTED);
+            let plus = mini_slot(ui, hovered.then_some(Icon::Plus), theme::muted());
             if hovered {
                 add_click = plus.clicked();
                 anchor = plus.rect.left_bottom();
             }
             if playlist_id.is_some() {
-                let trash = mini_slot(ui, hovered.then_some(Icon::Trash), theme::MUTED);
+                let trash = mini_slot(ui, hovered.then_some(Icon::Trash), theme::muted());
                 if hovered {
                     remove_click = trash
                         .on_hover_text(t(
@@ -293,10 +296,10 @@ fn track_row_inner(
             if !meta.is_empty() {
                 ui.add_space(4.0);
                 for (i, (short, full)) in meta.iter().enumerate().rev() {
-                    let response = ui.label(RichText::new(short).color(theme::MUTED).size(11.5));
+                    let response = ui.label(RichText::new(short).color(theme::muted()).size(11.5));
                     value_tooltip(&response, full.clone());
                     if i > 0 {
-                        ui.label(RichText::new("•").color(theme::MUTED).size(11.5));
+                        ui.label(RichText::new("•").color(theme::muted()).size(11.5));
                     }
                 }
             }
@@ -387,14 +390,14 @@ fn value_tooltip(response: &egui::Response, text: String) {
         .popup
         .align(egui::RectAlign::TOP)
         .style(|style: &mut egui::Style| {
-            style.visuals.window_fill = theme::PANEL;
-            style.visuals.window_stroke = egui::Stroke::new(1.0, theme::BORDER);
+            style.visuals.window_fill = theme::panel();
+            style.visuals.window_stroke = egui::Stroke::new(1.0, theme::border());
             style.visuals.menu_corner_radius = egui::CornerRadius::same(theme::RADIUS_CONTROL);
             style.visuals.popup_shadow = theme::soft_shadow(16);
             style.spacing.menu_margin = egui::Margin::symmetric(10, 6);
         });
     tooltip.gap(6.0).show(|ui| {
-        ui.label(RichText::new(text).size(12.0).color(theme::TEXT));
+        ui.label(RichText::new(text).size(12.0).color(theme::text()));
     });
 }
 
@@ -493,27 +496,27 @@ pub fn playlist_row(app: &mut App, ui: &mut egui::Ui, playlist: &Playlist, index
         ui.add_space(8.0);
         ui.vertical(|ui| {
             ui.add_space(4.0);
-            rich_text(ui, app, &playlist.title, 14.5, theme::TEXT, true, true);
+            rich_text(ui, app, &playlist.title, 14.5, theme::text(), true, true);
             let author = playlist
                 .user
                 .as_ref()
                 .map(|user| user.username.clone())
                 .unwrap_or_else(|| t("playlist", "плейлист").to_string());
-            rich_text(ui, app, &author, 12.5, theme::MUTED, false, true);
+            rich_text(ui, app, &author, 12.5, theme::muted(), false, true);
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(12.0);
             ui.label(
                 RichText::new(crate::trf!("{} tracks", "{} треков", playlist.track_count))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .small(),
             );
             if hovered && owned {
                 ui.add_space(2.0);
-                delete_click = mini_action(ui, Icon::Trash, theme::MUTED)
+                delete_click = mini_action(ui, Icon::Trash, theme::muted())
                     .on_hover_text(t("Delete playlist", "Удалить плейлист"))
                     .clicked();
-                edit_click = mini_action(ui, Icon::Pencil, theme::MUTED)
+                edit_click = mini_action(ui, Icon::Pencil, theme::muted())
                     .on_hover_text(t("Edit playlist", "Изменить плейлист"))
                     .clicked();
             }
@@ -548,14 +551,14 @@ pub fn user_row(app: &mut App, ui: &mut egui::Ui, user: &User, index: usize) {
             } else {
                 user.username.clone()
             };
-            rich_text(ui, app, &name, 14.5, theme::TEXT, true, true);
+            rich_text(ui, app, &name, 14.5, theme::text(), true, true);
             ui.label(
                 RichText::new(crate::trf!(
                     "{} followers",
                     "{} подписчиков",
                     user.followers_count
                 ))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .size(12.5),
             );
         });
@@ -579,7 +582,7 @@ pub fn back_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
         ui.painter().rect_filled(
             rect.shrink2(egui::vec2(2.0, 1.0)),
             CornerRadius::same(9),
-            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (12.0 * t).round() as u8),
+            theme::hover_tint((12.0 * t).round() as u8),
         );
     }
     let icon_rect =
@@ -588,14 +591,14 @@ pub fn back_link(ui: &mut egui::Ui, label: &str) -> egui::Response {
         ui,
         icon_rect,
         Icon::ChevronLeft,
-        if response.hovered() { theme::TEXT } else { theme::MUTED },
+        if response.hovered() { theme::text() } else { theme::muted() },
     );
     ui.painter().text(
         egui::pos2(rect.left() + 24.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.0),
-        theme::TEXT,
+        theme::text(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -611,12 +614,12 @@ pub fn nav_item(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &str) -> e
         0.14,
     );
     if selected {
-        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::PANEL);
+        ui.painter().rect_filled(rect, CornerRadius::same(10), theme::panel());
     } else if t > 0.0 {
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(10),
-            egui::Color32::from_rgba_unmultiplied(30, 31, 36, (30.0 * t).round() as u8),
+            theme::hover_tint((30.0 * t).round() as u8),
         );
     }
     if selected {
@@ -624,7 +627,7 @@ pub fn nav_item(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &str) -> e
             rect,
             CornerRadius::same(10),
             egui::Color32::TRANSPARENT,
-            egui::Stroke::new(1.0, theme::BORDER),
+            egui::Stroke::new(1.0, theme::border()),
             egui::StrokeKind::Inside,
         );
     }
@@ -636,14 +639,14 @@ pub fn nav_item(ui: &mut egui::Ui, selected: bool, icon: Icon, label: &str) -> e
         ui,
         icon_rect,
         icon,
-        if selected { theme::TEXT } else { theme::MUTED },
+        if selected { theme::text() } else { theme::muted() },
     );
     ui.painter().text(
         egui::pos2(rect.left() + 34.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(13.5),
-        theme::TEXT,
+        theme::text(),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -662,7 +665,7 @@ pub fn segmented<T: Copy + PartialEq>(
 ) -> bool {
     let mut changed = false;
     egui::Frame::NONE
-        .fill(egui::Color32::from_rgba_unmultiplied(118, 118, 128, 26))
+        .fill(theme::segmented_track())
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::same(2))
         .show(ui, |ui| {
@@ -679,9 +682,9 @@ pub fn segmented<T: Copy + PartialEq>(
                         egui::Button::new(
                             RichText::new(*label)
                                 .size(12.5)
-                                .color(lerp_color(theme::MUTED, theme::TEXT, anim)),
+                                .color(lerp_color(theme::muted(), theme::text(), anim)),
                         )
-                        .fill(lerp_color(egui::Color32::TRANSPARENT, theme::PANEL, anim))
+                        .fill(lerp_color(egui::Color32::TRANSPARENT, theme::segment_pill(), anim))
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(CornerRadius::same(8))
                         .min_size(egui::vec2(0.0, 24.0)),
@@ -694,6 +697,184 @@ pub fn segmented<T: Copy + PartialEq>(
             });
         });
     changed
+}
+
+/// Sidebar row that switches to the other theme. It names the theme it will
+/// switch *to*: a sun with "Light theme" while dark, a moon with "Dark theme"
+/// while light. Sized and padded exactly like `nav_item`.
+pub fn theme_toggle(ui: &mut egui::Ui, dark: bool) -> Option<bool> {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.0), egui::Sense::click());
+    let h = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
+    if h > 0.0 {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(10),
+            theme::hover_tint((30.0 * h).round() as u8),
+        );
+    }
+    let (icon, label) = if dark {
+        (Icon::Sun, t("Light theme", "Светлая тема"))
+    } else {
+        (Icon::Moon, t("Dark theme", "Тёмная тема"))
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 19.0, rect.center().y),
+        Vec2::splat(15.0),
+    );
+    icons::paint(
+        ui,
+        icon_rect,
+        icon,
+        if response.hovered() {
+            theme::text()
+        } else {
+            theme::muted()
+        },
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 34.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.5),
+        theme::text(),
+    );
+    let clicked = response.clicked();
+    response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    clicked.then_some(!dark)
+}
+
+/// Checkbox with a clearly visible box: bordered square at rest, accent
+/// fill with a white check when on. The whole label toggles it.
+pub fn checkbox(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    checkbox_inner(ui, value, label, false)
+}
+
+/// Checkbox that also carries the «new» pill next to its label, for options
+/// added after the previous public build.
+pub fn checkbox_new(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
+    checkbox_inner(ui, value, label, true)
+}
+
+/// Small «new» pill that marks an option added after the previous public
+/// build. Sits inline in a horizontal row.
+pub fn new_badge(ui: &mut egui::Ui) {
+    let galley = ui.painter().layout_no_wrap(
+        t("NEW", "НОВОЕ").to_string(),
+        egui::FontId::proportional(9.0),
+        theme::ACCENT,
+    );
+    let pad = egui::vec2(5.0, 2.0);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
+    ui.painter().rect_filled(
+        rect,
+        CornerRadius::same(4),
+        theme::ACCENT.gamma_multiply(0.18),
+    );
+    ui.painter().galley(rect.min + pad, galley, theme::ACCENT);
+}
+
+fn checkbox_inner(
+    ui: &mut egui::Ui,
+    value: &mut bool,
+    label: &str,
+    badge: bool,
+) -> egui::Response {
+    let height = 24.0;
+    let (rect, mut response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
+    let on = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("on"), *value, 0.12);
+    let t_hover = ui
+        .ctx()
+        .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    if t_hover > 0.0 {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(8),
+            theme::hover_tint((22.0 * t_hover).round() as u8),
+        );
+    }
+    let box_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 9.0, rect.center().y),
+        Vec2::splat(16.0),
+    );
+    let painter = ui.painter();
+    painter.rect(
+        box_rect,
+        CornerRadius::same(5),
+        lerp_color(theme::control_fill(), theme::ACCENT, on),
+        egui::Stroke::new(
+            1.0,
+            lerp_color(
+                if response.hovered() {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+                theme::ACCENT,
+                on,
+            ),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    if on > 0.0 {
+        let c = box_rect.center();
+        let s = box_rect.width();
+        let stroke = egui::Stroke::new(
+            1.8,
+            egui::Color32::from_white_alpha((255.0 * on).round() as u8),
+        );
+        painter.line_segment(
+            [
+                egui::pos2(c.x - 0.26 * s, c.y + 0.02 * s),
+                egui::pos2(c.x - 0.06 * s, c.y + 0.22 * s),
+            ],
+            stroke,
+        );
+        painter.line_segment(
+            [
+                egui::pos2(c.x - 0.06 * s, c.y + 0.22 * s),
+                egui::pos2(c.x + 0.28 * s, c.y - 0.2 * s),
+            ],
+            stroke,
+        );
+    }
+    let galley = painter.layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(13.0),
+        theme::text(),
+    );
+    let text_pos = egui::pos2(
+        rect.left() + 26.0,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    painter.galley(text_pos, galley.clone(), theme::text());
+    if badge {
+        let pill = painter.layout_no_wrap(
+            t("NEW", "НОВОЕ").to_string(),
+            egui::FontId::proportional(9.0),
+            theme::ACCENT,
+        );
+        let pad = egui::vec2(5.0, 2.0);
+        let pill_rect = egui::Rect::from_center_size(
+            egui::pos2(
+                text_pos.x + galley.size().x + 8.0 + (pill.size().x + pad.x * 2.0) * 0.5,
+                rect.center().y,
+            ),
+            pill.size() + pad * 2.0,
+        );
+        painter.rect_filled(pill_rect, CornerRadius::same(4), theme::ACCENT.gamma_multiply(0.18));
+        painter.galley(pill_rect.min + pad, pill, theme::ACCENT);
+    }
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
@@ -709,9 +890,9 @@ pub fn accent_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 
 pub fn ghost_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(label).size(13.0).color(theme::TEXT))
-            .fill(theme::PANEL)
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+        egui::Button::new(RichText::new(label).size(13.0).color(theme::text()))
+            .fill(theme::panel())
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .corner_radius(CornerRadius::same(10))
             .min_size(egui::vec2(0.0, 30.0)),
     )
@@ -754,15 +935,15 @@ pub fn control_toggle(
         ui.painter().circle_filled(
             rect.center(),
             14.0 * (0.8 + 0.2 * t),
-            theme::HOVER.gamma_multiply(t),
+            theme::hover().gamma_multiply(t),
         );
     }
     let color = if !enabled {
-        theme::MUTED.gamma_multiply(0.55)
+        theme::muted().gamma_multiply(0.55)
     } else if active {
         theme::ACCENT
     } else {
-        theme::MUTED
+        theme::muted()
     };
     let icon_rect = egui::Rect::from_center_size(rect.center(), Vec2::splat(15.0));
     icons::paint(ui, icon_rect, icon, color);
@@ -811,16 +992,16 @@ pub fn transport(ui: &mut egui::Ui, icon: Icon, enabled: bool, primary: bool) ->
             painter.circle_filled(
                 rect.center(),
                 size * 0.5 * (0.8 + 0.2 * t),
-                theme::HOVER.gamma_multiply(t),
+                theme::hover().gamma_multiply(t),
             );
         }
     }
     let color = if primary {
         egui::Color32::WHITE
     } else if enabled {
-        theme::TEXT
+        theme::text()
     } else {
-        theme::MUTED
+        theme::muted()
     };
     let icon_rect =
         egui::Rect::from_center_size(rect.center(), Vec2::splat(if primary { 17.0 } else { 19.0 }));

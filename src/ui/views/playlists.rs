@@ -31,7 +31,7 @@ impl App {
             self.load_playlists_next();
         }
         if let Some(err) = &self.playlists.all.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if self.playlists.all.items.is_empty() {
             if self.playlists.all.loading {
@@ -39,14 +39,14 @@ impl App {
             } else if self.playlists.all.started && self.playlists.all.error.is_none() {
                 ui.label(
                     RichText::new(t("You have no playlists yet", "У вас пока нет плейлистов"))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.label(
                     RichText::new(t(
                         "Create your first one with the “New playlist” button above",
                         "Создайте первый кнопкой «Новый плейлист» сверху",
                     ))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .small(),
                 );
             }
@@ -74,7 +74,7 @@ impl App {
         if self.playlists.all.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -106,13 +106,13 @@ impl App {
                     ui.spinner();
                     ui.label(
                         RichText::new(t("Loading playlist…", "Загружаем плейлист…"))
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                 });
                 return;
             }
             if let Some(err) = &detail.error {
-                ui.colored_label(theme::ERROR, err);
+                ui.colored_label(theme::error(), err);
                 return;
             }
             detail.playlist.as_ref().map(|playlist| {
@@ -155,15 +155,15 @@ impl App {
             ui.add_space(10.0);
             ui.vertical(|ui| {
                 ui.add_space(4.0);
-                widgets::rich_text(ui, self, &title, 24.0, theme::TEXT, true, true);
-                widgets::rich_text(ui, self, &author, 14.0, theme::MUTED, false, true);
+                widgets::rich_text(ui, self, &title, 24.0, theme::text(), true, true);
+                widgets::rich_text(ui, self, &author, 14.0, theme::muted(), false, true);
                 ui.label(
                     RichText::new(crate::trf!(
                         "{} tracks",
                         "{} треков",
                         track_count
                     ))
-                    .color(theme::MUTED)
+                    .color(theme::muted())
                     .small(),
                 );
                 ui.add_space(6.0);
@@ -184,7 +184,7 @@ impl App {
                         edit = true;
                     }
                     if is_mine
-                        && widgets::tinted_button(ui, t("Delete", "Удалить"), theme::ERROR)
+                        && widgets::tinted_button(ui, t("Delete", "Удалить"), theme::error())
                             .on_hover_text(t("Delete playlist", "Удалить плейлист"))
                             .clicked()
                     {
@@ -215,7 +215,7 @@ impl App {
         if tracks_len == 0 {
             ui.label(
                 RichText::new(t("This playlist has no tracks", "В плейлисте нет треков"))
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
             );
             return;
         }

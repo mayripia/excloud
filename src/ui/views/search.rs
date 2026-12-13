@@ -31,7 +31,7 @@ impl App {
                     "Type a query in the search bar above — results will appear in a moment",
                     "Введите запрос в строке поиска сверху — результаты появятся через мгновение",
                 ))
-                .color(theme::MUTED),
+                .color(theme::muted()),
             );
             return;
         }
@@ -41,7 +41,7 @@ impl App {
                 "Результаты по запросу «{}»",
                 self.search.active_query
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .small(),
         );
         if tab == SearchTab::Tracks {
@@ -86,13 +86,13 @@ impl App {
     fn draw_search_tracks(&mut self, ui: &mut egui::Ui) {
         let state = &self.search.tracks;
         if let Some(err) = &state.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if state.items.is_empty() {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new(t("Nothing found", "Ничего не найдено")).color(theme::MUTED));
+                ui.label(RichText::new(t("Nothing found", "Ничего не найдено")).color(theme::muted()));
             }
             return;
         }
@@ -118,7 +118,7 @@ impl App {
         if self.search.tracks.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -126,13 +126,13 @@ impl App {
     fn draw_search_users(&mut self, ui: &mut egui::Ui) {
         let state = &self.search.users;
         if let Some(err) = &state.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if state.items.is_empty() {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new(t("No users found", "Пользователи не найдены")).color(theme::MUTED));
+                ui.label(RichText::new(t("No users found", "Пользователи не найдены")).color(theme::muted()));
             }
             return;
         }
@@ -158,7 +158,7 @@ impl App {
         if self.search.users.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -166,13 +166,13 @@ impl App {
     fn draw_search_playlists(&mut self, ui: &mut egui::Ui) {
         let state = &self.search.playlists;
         if let Some(err) = &state.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if state.items.is_empty() {
             if state.loading {
                 ui.spinner();
             } else if state.started && state.error.is_none() {
-                ui.label(RichText::new(t("No playlists found", "Плейлисты не найдены")).color(theme::MUTED));
+                ui.label(RichText::new(t("No playlists found", "Плейлисты не найдены")).color(theme::muted()));
             }
             return;
         }
@@ -198,7 +198,7 @@ impl App {
         if self.search.playlists.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }

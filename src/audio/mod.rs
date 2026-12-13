@@ -196,8 +196,21 @@ pub struct Engine {
     net: Arc<Network>,
     cache_dir: PathBuf,
     cache_limit: u64,
+    start_after_segments: usize,
     rt: tokio::runtime::Handle,
     _stream: cpal::Stream,
+}
+
+/// Slider position → linear gain. A plain 0..1 amplitude made even 1% audible,
+/// so the curve drops much faster at the quiet end while keeping unity at
+/// 100% (SoundCloud-style feel).
+pub fn volume_gain(position: f32) -> f32 {
+    let position = position.clamp(0.0, 1.0);
+    if position <= 0.0 {
+        0.0
+    } else {
+        position.powf(2.4)
+    }
 }
 
 impl Engine {
@@ -207,6 +220,7 @@ impl Engine {
         rt: tokio::runtime::Handle,
         volume: f32,
         cache_limit: u64,
+        start_after_segments: usize,
     ) -> anyhow::Result<Self> {
         let device = output::default_device()?;
         let shared = Arc::new(Shared::new(device.sample_rate(), device.channels(), volume));
@@ -216,6 +230,7 @@ impl Engine {
             net,
             cache_dir,
             cache_limit,
+            start_after_segments: start_after_segments.max(1),
             rt,
             _stream: stream,
         })
@@ -250,28 +265,72 @@ impl Engine {
         let net = Arc::clone(&self.net);
         let cache_dir = self.cache_dir.clone();
         let cache_limit = self.cache_limit;
+        let start_after = self.start_after_segments;
 
         self.rt.spawn(async move {
-            let file = download::ensure_file(&net, &cache_dir, &cache_key, &playlist_url).await;
-            if shared.generation.load(Ordering::SeqCst) != generation {
+            if let Some(path) = download::cached_file(&cache_dir, &cache_key) {
+                if shared.generation.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let thread_shared = Arc::clone(&shared);
+                let prune_dir = cache_dir.clone();
+                let joined = tokio::task::spawn_blocking(move || {
+                    run_decode(thread_shared, generation, path, start_ms);
+                    download::prune_cache(&prune_dir, cache_limit);
+                })
+                .await;
+                if let Err(err) = joined {
+                    shared.fail(generation, crate::trf!("audio stream failed: {err}", "аудиопоток упал: {err}"));
+                }
                 return;
             }
-            match file {
-                Ok(path) => {
-                    let thread_shared = Arc::clone(&shared);
-                    let prune_dir = cache_dir.clone();
-                    let joined = tokio::task::spawn_blocking(move || {
-                        run_decode(thread_shared, generation, path, start_ms);
-                        download::prune_cache(&prune_dir, cache_limit);
-                    })
-                    .await;
-                    if let Err(err) = joined {
-                        shared.fail(generation, crate::trf!("audio stream failed: {err}", "аудиопоток упал: {err}"));
+
+            // Seeking needs the whole file on disk before playback can start.
+            if start_ms > 0 {
+                match download::ensure_file(&net, &cache_dir, &cache_key, &playlist_url).await {
+                    Ok(path) => {
+                        if shared.generation.load(Ordering::SeqCst) != generation {
+                            return;
+                        }
+                        let thread_shared = Arc::clone(&shared);
+                        let prune_dir = cache_dir.clone();
+                        let joined = tokio::task::spawn_blocking(move || {
+                            run_decode(thread_shared, generation, path, start_ms);
+                            download::prune_cache(&prune_dir, cache_limit);
+                        })
+                        .await;
+                        if let Err(err) = joined {
+                            shared.fail(generation, crate::trf!("audio stream failed: {err}", "аудиопоток упал: {err}"));
+                        }
                     }
+                    Err(err) => shared.fail(generation, format!("{err:#}")),
                 }
-                Err(err) => {
-                    shared.fail(generation, format!("{err:#}"));
-                }
+                return;
+            }
+
+            // Progressive playback: decode the first batches while the rest of
+            // the track keeps downloading.
+            let (tx, rx) = tokio::sync::mpsc::channel::<download::Batch>(3);
+            let thread_shared = Arc::clone(&shared);
+            let decoder = tokio::task::spawn_blocking(move || {
+                run_stream(thread_shared, generation, rx);
+            });
+            let guard = Arc::clone(&shared);
+            let cancelled = move || guard.generation.load(Ordering::SeqCst) != generation;
+            let result = download::stream_track(
+                &net,
+                &cache_dir,
+                &cache_key,
+                &playlist_url,
+                start_after,
+                tx,
+                cancelled,
+            )
+            .await;
+            let _ = decoder.await;
+            match result {
+                Ok(()) => download::prune_cache(&cache_dir, cache_limit),
+                Err(err) => shared.fail(generation, format!("{err:#}")),
             }
         });
     }
@@ -376,45 +435,141 @@ impl Engine {
 }
 
 fn run_decode(shared: Arc<Shared>, generation: u64, path: PathBuf, start_ms: u64) {
-    let out_rate = shared.sample_rate;
-    let out_channels = shared.channels.max(1);
-    let mut resampler: Option<Async<f32>> = None;
-    let mut input: Vec<f32> = Vec::new();
-    let mut mapped: Vec<f32> = Vec::new();
-    let mut failure: Option<String> = None;
-
+    let mut pipeline = PcmPipeline::new(&shared);
     let result = decode::decode_file(&path, start_ms, |samples, rate, source_channels| {
         if shared.generation.load(Ordering::SeqCst) != generation {
             return Control::Stop;
         }
-        map_channels(samples, source_channels, out_channels, &mut mapped);
+        pipeline.feed(samples, rate, source_channels, &shared, generation)
+    });
 
-        if rate == out_rate {
-            if !shared.push_samples(&mapped, generation) {
-                return Control::Stop;
+    if let Some(message) = pipeline.failure.take() {
+        shared.fail(generation, message);
+        return;
+    }
+
+    match result {
+        Ok(_) => {
+            pipeline.finish(&shared, generation);
+            if shared.generation.load(Ordering::SeqCst) == generation {
+                shared.finished_gen.store(generation, Ordering::SeqCst);
             }
-            return Control::Continue;
+        }
+        Err(err) => {
+            shared.fail(generation, crate::trf!("decoding: {err:#}", "декодирование: {err:#}"));
+        }
+    }
+}
+
+fn run_stream(
+    shared: Arc<Shared>,
+    generation: u64,
+    mut rx: tokio::sync::mpsc::Receiver<download::Batch>,
+) {
+    let mut pipeline = PcmPipeline::new(&shared);
+    let mut decoder = decode::StreamDecoder::new();
+    let mut finished = false;
+    let mut failure: Option<String> = None;
+
+    while let Some(batch) = rx.blocking_recv() {
+        if shared.generation.load(Ordering::SeqCst) != generation {
+            break;
+        }
+        match batch {
+            download::Batch::Data(bytes) => {
+                let result = decoder.decode_batch(bytes, |samples, rate, channels| {
+                    pipeline.feed(samples, rate, channels, &shared, generation)
+                });
+                match result {
+                    Ok(Control::Continue) => {}
+                    Ok(Control::Stop) => break,
+                    Err(err) => {
+                        failure = Some(crate::trf!("decoding: {err:#}", "декодирование: {err:#}"));
+                        break;
+                    }
+                }
+            }
+            download::Batch::End => {
+                finished = true;
+                break;
+            }
+            download::Batch::Failed(message) => {
+                failure = Some(message);
+                break;
+            }
+        }
+    }
+
+    if let Some(message) = failure.or_else(|| pipeline.failure.take()) {
+        shared.fail(generation, message);
+        return;
+    }
+    if finished {
+        pipeline.finish(&shared, generation);
+        if shared.generation.load(Ordering::SeqCst) == generation {
+            shared.finished_gen.store(generation, Ordering::SeqCst);
+        }
+    }
+}
+
+struct PcmPipeline {
+    out_rate: u32,
+    out_channels: usize,
+    resampler: Option<Async<f32>>,
+    input: Vec<f32>,
+    mapped: Vec<f32>,
+    failure: Option<String>,
+}
+
+impl PcmPipeline {
+    fn new(shared: &Shared) -> Self {
+        Self {
+            out_rate: shared.sample_rate,
+            out_channels: shared.channels.max(1),
+            resampler: None,
+            input: Vec::new(),
+            mapped: Vec::new(),
+            failure: None,
+        }
+    }
+
+    fn feed(
+        &mut self,
+        samples: &[f32],
+        rate: u32,
+        source_channels: usize,
+        shared: &Shared,
+        generation: u64,
+    ) -> Control {
+        map_channels(samples, source_channels, self.out_channels, &mut self.mapped);
+
+        if rate == self.out_rate {
+            return if shared.push_samples(&self.mapped, generation) {
+                Control::Continue
+            } else {
+                Control::Stop
+            };
         }
 
-        if resampler.is_none() {
-            match make_resampler(rate, out_rate, out_channels) {
-                Ok(created) => resampler = Some(created),
+        if self.resampler.is_none() {
+            match make_resampler(rate, self.out_rate, self.out_channels) {
+                Ok(created) => self.resampler = Some(created),
                 Err(err) => {
-                    failure = Some(crate::trf!("resampler: {err}", "ресемплер: {err}"));
+                    self.failure = Some(crate::trf!("resampler: {err}", "ресемплер: {err}"));
                     return Control::Stop;
                 }
             }
         }
 
-        input.extend_from_slice(&mapped);
-        let chunk = RESAMPLER_CHUNK * out_channels;
-        while input.len() >= chunk {
-            let data: Vec<f32> = input.drain(..chunk).collect();
+        self.input.extend_from_slice(&self.mapped);
+        let chunk = RESAMPLER_CHUNK * self.out_channels;
+        while self.input.len() >= chunk {
+            let data: Vec<f32> = self.input.drain(..chunk).collect();
             if !process_chunk(
-                resampler.as_mut().unwrap(),
+                self.resampler.as_mut().unwrap(),
                 data,
-                out_channels,
-                &shared,
+                self.out_channels,
+                shared,
                 generation,
                 None,
             ) {
@@ -422,36 +577,23 @@ fn run_decode(shared: Arc<Shared>, generation: u64, path: PathBuf, start_ms: u64
             }
         }
         Control::Continue
-    });
-
-    if let Some(message) = failure {
-        shared.fail(generation, message);
-        return;
     }
 
-    match result {
-        Ok(_) => {
-            if let Some(rs) = resampler.as_mut() {
-                let frames = input.len() / out_channels;
-                if frames > 0 {
-                    input.resize(RESAMPLER_CHUNK * out_channels, 0.0);
-                    let data = std::mem::take(&mut input);
-                    process_chunk(
-                        rs,
-                        data,
-                        out_channels,
-                        &shared,
-                        generation,
-                        Some(frames.min(RESAMPLER_CHUNK)),
-                    );
-                }
+    fn finish(&mut self, shared: &Shared, generation: u64) {
+        if let Some(rs) = self.resampler.as_mut() {
+            let frames = self.input.len() / self.out_channels;
+            if frames > 0 {
+                self.input.resize(RESAMPLER_CHUNK * self.out_channels, 0.0);
+                let data = std::mem::take(&mut self.input);
+                process_chunk(
+                    rs,
+                    data,
+                    self.out_channels,
+                    shared,
+                    generation,
+                    Some(frames.min(RESAMPLER_CHUNK)),
+                );
             }
-            if shared.generation.load(Ordering::SeqCst) == generation {
-                shared.finished_gen.store(generation, Ordering::SeqCst);
-            }
-        }
-        Err(err) => {
-            shared.fail(generation, crate::trf!("decoding: {err:#}", "декодирование: {err:#}"));
         }
     }
 }

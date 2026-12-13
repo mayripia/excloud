@@ -1,182 +1,216 @@
-# ex/cloud — lightweight SoundCloud player
+# ex/cloud — лёгкий клиент SoundCloud для Windows
 
-A native desktop SoundCloud client for Windows written in Rust. No Electron, no embedded
-browser: a single ~13 MB executable, GPU-rendered UI, HLS streaming, a live frequency
-spectrum and a quiet footprint.
+Нативное приложение для SoundCloud на Rust + egui. Без Electron и встроенного браузера:
+один исполняемый файл ~13 МБ, интерфейс на GPU, собственный HLS-плеер, живой спектр
+и минимальный расход ресурсов.
 
-![ex/cloud home screen with the live spectrum](docs/home.png)
+## Обход блокировок в РФ
 
-## Why another client?
+- **Встроенный DNS-over-HTTPS.** По умолчанию домены SoundCloud резолвятся через
+  Cloudflare `1.1.1.1` по HTTPS, поэтому отравленный DNS провайдера не мешает
+  приложению работать — VPN для этого не нужен.
+- **Гибкая настройка сети.** «Настройки → Сеть»: DoH или системный DNS, предпочтение
+  IPv4, поддержка SOCKS5-прокси (`socks5h://…`) для сетей, где сам SoundCloud
+  недоступен напрямую.
+- **Работает без аккаунта.** «Главная», поиск и воспроизведение доступны сразу;
+  лента, лайки и плейлисты включаются после входа.
+- **Вход без браузера.** Сессия переносится из браузера простой вставкой токенов,
+  а «Синхронизировать с сайтом» подтягивает лайки, подписки и плейлисты,
+  сделанные на soundcloud.com.
 
-ex/cloud is a native window built on [egui](https://github.com/emilk/egui) + OpenGL.
-There is no Electron and no embedded browser: a single executable contains the whole
-application, decoder and UI, and stays around 180 MB while playing. The UI follows an
-Apple-like light style — rounded shell, hairline borders, soft shadows, blue accent — and
-scales cleanly on high-DPI screens.
+## Почему использовать этот клиент, а не другой?
 
-## Screenshots
+- **Не веб-обёртка.** Нет Chromium, WebView2 и Electron: весь плеер, декодер и
+  интерфейс — один exe ~13 МБ. Пауза — около сотой доли процента CPU, память —
+  примерно 180 МБ, запуск — доли секунды.
+- **Быстрое воспроизведение.** Динамическая буферизация начинает играть после первых
+  сегментов, а не после полной загрузки трека; следующий трек очереди скачивается
+  заранее, поэтому переходы почти без пауз.
+- **Работает в сетях с блокировками.** DoH, IPv4 и SOCKS5 встроены в приложение.
+- **Приватность.** Токены хранятся только в Windows Credential Manager и никогда не
+  попадают в логи; телеметрии нет.
+- **Нативный звук.** Свой HLS-движок на `symphonia` + `cpal` с ресемплированием
+  `rubato` — без браузерных ограничений громкости и форматов.
+- **Простая установка.** Без прав администратора, обновление в один клик с
+  сохранением сессии, кэша и позиции трека.
+
+## Скриншоты
+
+![Главная страница с живым спектром](docs/home.png)
 
 <table>
 <tr>
-<th align="center">Sign-in</th>
-<th align="center">Search &amp; playback</th>
+<th align="center">Вход в аккаунт</th>
+<th align="center">Поиск и воспроизведение</th>
 </tr>
 <tr>
-<td><img src="docs/login.png" width="470" alt="Connect screen"></td>
-<td><img src="docs/search-playing.png" width="470" alt="Search results with a track playing"></td>
+<td><img src="docs/login.png" width="470" alt="Окно подключения к SoundCloud"></td>
+<td><img src="docs/search-playing.png" width="470" alt="Результаты поиска с играющим треком"></td>
 </tr>
 </table>
 
-## Features
+## Возможности
 
-### Playback
-- SoundCloud HLS streams decoded natively (AAC/MP3) through `cpal` + `symphonia`,
-  resampled with `rubato`.
-- Segment cache with configurable size (default 1 GB) and buffering that starts after
-  the first segments, so playback begins quickly on slow connections.
-- Queue with shuffle and repeat, previous/next, seek and volume.
-- Resumes the last track and position on the next launch.
-- Global hotkeys: `Ctrl+Alt+D` stop, `Ctrl+Alt+S` next (configurable in settings).
-- Live 72-band frequency spectrum on the Home screen, computed with Goertzel filters
-  from the actual output samples.
+### Воспроизведение
+- HLS-потоки SoundCloud декодируются нативно (AAC/MP3) через `symphonia` + `cpal`,
+  с пересэмплированием `rubato`.
+- Динамическая буферизация: первые сегменты сразу уходят в плеер, остальное
+  докачивается на лету; следующий трек очереди предзагружается в фоне.
+- Кэш сегментов с настраиваемым размером (по умолчанию 1 ГБ) и автоудалением
+  старше дня, недели или месяца.
+- Очередь до 50 треков из любого списка, перемешивание и повтор,
+  предыдущий/следующий, перемотка и громкость.
+- Продолжение с последней позиции при следующем запуске.
+- Глобальные хоткеи: `Fn+D` — стоп, `Fn+S` — следующий трек (настраиваются);
+  работают поверх полноэкранных игр и из свёрнутого окна.
+- Живой 72-полосный спектр на «Главной», посчитанный фильтрами Гёрцеля по тем же
+  сэмплам, что идут в колонки.
 
-### Catalog
-- Home feed, search across tracks/artists/playlists, likes and playlists of the account,
-  artist pages and profile.
-- Works without an account for Home, Search and playback; Feed/Likes/Playlists light up
-  after sign-in.
-- In-app queue of up to 50 tracks built from any list or search result.
+### Каталог
+- Лента, поиск по трекам, артистам и плейлистам, лайки и плейлисты аккаунта,
+  страницы артистов и профиль.
+- Без аккаунта работают «Главная», поиск и воспроизведение; лента, лайки и
+  плейлисты открываются после входа.
+- Очередь до 50 треков из любого списка или результатов поиска.
 
-### Account & network
-- Session is token-based: paste the SoundCloud cookies, the DevTools JSON export or just the
-  `oauth_token` / `oauth_refresh_token` values — the app extracts both tokens from whatever
-  you paste, in either field. `oauth_refresh_token` is optional: without it, sign-in keeps
-  working until `oauth_token` expires. The password is never handled by the app.
-- Refresh tokens rotate; the rotated pair is persisted immediately in Windows Credential
-  Manager (service `SoundCloudLite`) and access tokens are refreshed automatically before
-  expiry.
-- DNS-over-HTTPS by default (Cloudflare 1.1.1.1), optional system DNS, IPv4 preference
-  and SOCKS5 proxy support for networks where SoundCloud is filtered.
-- Tokens are never written to logs.
+### Аккаунт и сеть
+- Вход по токенам: вставьте cookies, JSON-выгрузку из DevTools или просто значения
+  `oauth_token` / `oauth_refresh_token` — приложение само найдёт оба токена в любом
+  поле. `oauth_refresh_token` необязателен: без него вход живёт до истечения
+  `oauth_token`. Пароль приложение не обрабатывает.
+- Refresh-токены ротируются; новая пара сразу сохраняется в Windows Credential
+  Manager (служба `SoundCloudLite`), access-токен продлевается автоматически.
+- DNS-over-HTTPS по умолчанию (Cloudflare `1.1.1.1`), системный DNS, предпочтение
+  IPv4 и SOCKS5-прокси для сетей с фильтрацией.
+- Токены никогда не пишутся в логи.
 
-### Desktop integration
-- Frameless transparent window with a custom rounded shell and traffic-light buttons.
-- Discord Rich Presence: current track and artist.
-- Onest variable font (full Cyrillic). Interface in English and Russian, with an **Auto**
-  mode that follows the Windows display language and falls back to English for every
-  locale outside the Russian-speaking group.
-- Single-window setup: copies the app, config, cache and logs into one dated folder and
-  creates a Desktop shortcut just called **excloud**.
-- Uninstaller in the app folder and in Windows Settings → Installed apps. It removes the
-  executable, cache and shortcuts; `config` and `data` stay, so settings and the session
-  survive a reinstall.
+### Интерфейс и система
+- Безрамочное прозрачное окно с собственной закруглённой оболочкой и кнопками
+  «светофора».
+- Светлая и тёмная темы с плавным переходом, единственный акцент — синий.
+- Шрифт Onest с полной кириллицей; интерфейс на русском и английском, режим
+  **Авто** следует языку Windows и откатывается на английский для остальных локалей.
+- Discord Rich Presence: текущий трек и артист, отдельная кнопка **Website**
+  со ссылкой на репозиторий.
+- Портальная установка в одну папку: копия приложения, конфиг, кэш и логи,
+  ярлык на рабочем столе просто **excloud**.
+- Деинсталлятор в папке приложения и в «Установленные приложения» Windows:
+  удаляет exe, кэш и ярлыки, но сохраняет `config` и `data` — настройки и сессия
+  переживают переустановку.
+- Закрытие окна оставляет приложение в трее (настраивается), автозапуск при входе
+  в Windows, полное завершение — через меню трея.
 
-## Performance
+## Производительность
 
-Method: release build (`lto = "fat"`, `opt-level = 3`, stripped), Windows 11, 20 logical
-cores. CPU sampled from process counters over 20-second windows; memory is the working set;
-startup is time from process launch to a responsive window (warm page cache).
+Методика: релизная сборка (`lto = "fat"`, `opt-level = 3`, символы вырезаны),
+Windows 11, 20 логических ядер. CPU — по счётчикам процесса за 20-секундные окна,
+память — рабочий набор, запуск — от старта процесса до отзывчивого окна
+(тёплый кэш страниц).
 
-| Scenario | CPU (share of all cores) | Working set |
+| Сценарий | CPU (доля всех ядер) | Рабочий набор |
 |---|---|---|
-| ex/cloud, paused | 0.11 % | 183.7 MB |
-| ex/cloud, playing + live spectrum | 1.32 % (peak 1.56 %) | 183.5 MB |
-| ex/cloud, warm start | — | ~164 MB at launch |
+| ex/cloud, пауза | 0,08 % (пик 0,23 %) | 183,0 МБ |
+| ex/cloud, воспроизведение + живой спектр | 1,31 % (пик 1,56 %) | 183,9 МБ |
+| ex/cloud, тёплый старт | — | ~119 МБ при запуске |
 
-Warm start takes ~293 ms from launch to a responsive window. Binary size: 12.96 MB,
-including the font, icons and the full audio stack.
+Тёплый старт занимает 250–315 мс (в среднем ~270 мс) от запуска процесса до
+отзывчивого окна. Размер файла: 12,7 МБ (13 355 520 байт), включая шрифт,
+иконки и весь аудиодвижок.
 
-## Install
+## Установка
 
-Download **excloud-setup.exe** from the [latest release](https://github.com/mayripia/excloud/releases/latest)
-and run it. No archive to unpack, no command prompt:
+Скачайте **excloud-setup.exe** из [последнего релиза](https://github.com/mayripia/excloud/releases/latest)
+и запустите — без архивов и командной строки:
 
-1. A small native setup window shows where the app will live and offers **Install**.
-2. The app copies itself to `%LOCALAPPDATA%\excloud\<YYYY-MM-DD>\` with `data`, `config`
-   and `cache` subfolders, drops a `portable.flag` marker so all paths stay inside that
-   folder, and creates a Desktop shortcut named simply **excloud** with the app icon.
-3. **Open excloud** launches the installed copy right away; **Close** finishes setup.
+1. Небольшое нативное окно установки показывает, куда встанет приложение,
+   и предлагает **Установить**.
+2. Приложение копируется в `%LOCALAPPDATA%\excloud\<ГГГГ-ММ-ДД>\` с подпапками
+   `data`, `config` и `cache`, ставит маркер `portable.flag`, чтобы все пути
+   оставались внутри этой папки, и создаёт ярлык на рабочем столе **excloud**
+   с иконкой приложения.
+3. **Открыть excloud** сразу запускает установленную копию, **Закрыть** завершает
+   установку.
 
-The dated folder contains `uninstall.exe` (a hard link to the app, so it costs no extra
-space) and the app is listed in Windows Settings → Installed apps as **ex/cloud**.
-Uninstalling from there or from the folder removes the executable, the cache, the logs
-and the shortcuts, but keeps `config` and `data`; delete the dated folder by hand if you
-also want the settings gone.
+В папке с датой лежит `uninstall.exe` (жёсткая ссылка на приложение, места не
+занимает), а само приложение видно в «Установленные приложения» как **ex/cloud**.
+Удаление оттуда или из папки убирает exe, кэш, логи и ярлыки, но оставляет
+`config` и `data`; чтобы стереть и настройки, удалите папку с датой вручную.
 
-The same executable can also be run directly without installing (standard per-user
-AppData paths are used in that case), `excloud.exe --install` performs the same portable
-install from a terminal, and `uninstall.exe --yes` runs the uninstaller without showing
-a window.
+Тот же exe можно запускать и без установки (тогда используются стандартные пути
+в AppData), `excloud.exe --install` выполняет ту же портальную установку из
+терминала, а `uninstall.exe --yes` запускает удаление без окна.
 
-## System requirements
+## Системные требования
 
-- **Windows 10 or Windows 11, 64-bit (x64).** Regular consumer and business editions —
-  Home, Pro, Enterprise, Education — are all supported; no special build, Insider
-  channel, extra runtime (WebView2, .NET, Visual C++ redistributable) or administrator
-  rights are needed. Install, settings and uninstall all stay per-user.
-- The download is a single x64 executable. There is no 32-bit or native ARM64 build;
-  Windows 10 on ARM is not supported, while Windows 11 on ARM can run the x64 build
-  through Microsoft's x64 emulation.
-- The UI is GPU-rendered through OpenGL 3.3, so it needs a current graphics driver.
-  Every GPU that has Windows 10/11 drivers — Intel HD/UHD, AMD, NVIDIA — qualifies.
-  Windows 7 and 8.1 are not supported: the Rust 2024 toolchain and egui that the app is
-  built on require Windows 10 or newer, and no Windows 11-only API is used.
-- Tested on Windows 11 (build 10.0.26300), which is what the performance numbers above
-  were measured on.
+- **Windows 10 или Windows 11, 64-бит (x64).** Подходят домашние и корпоративные
+  редакции — Home, Pro, Enterprise, Education; никаких особых сборок, канала
+  Insider, дополнительных рантаймов (WebView2, .NET, Visual C++) и прав
+  администратора не требуется. Установка, настройки и удаление — только для
+  текущего пользователя.
+- Дистрибутив — один x64-исполняемый файл. 32-битной и нативной ARM64-сборки нет;
+  Windows 10 на ARM не поддерживается, Windows 11 на ARM запускает x64-сборку
+  через эмуляцию Microsoft.
+- Интерфейс рендерится через OpenGL 3.3, поэтому нужен актуальный драйвер
+  видеокарты. Подходит любая GPU с драйверами для Windows 10/11 — Intel HD/UHD,
+  AMD, NVIDIA. Windows 7 и 8.1 не поддерживаются: инструментарий Rust 2024 и egui
+  требуют Windows 10 или новее, при этом Windows 11-специфичные API не
+  используются.
+- Проверено на Windows 11 (сборка 10.0.26300) — на ней же сняты показатели
+  производительности выше.
 
-## Build from source
+## Сборка из исходников
 
 ```bash
 cargo build --release
 ```
 
-The result is `target/release/scplayer.exe`. To embed the multi-size Windows icon into a
-release build:
+Результат — `target/release/scplayer.exe`. Чтобы вшить многоразмерную иконку
+Windows в релизную сборку:
 
 ```powershell
 powershell -File scripts/embed-icon.ps1 -Exe target/release/scplayer.exe
 ```
 
-Run in development with `cargo run`. `--selftest` runs a headless network/playback smoke
-test.
+Для разработки — `cargo run`. `--selftest` запускает автономный смоук-тест сети
+и воспроизведения.
 
-## Architecture
+## Архитектура
 
 ```
 src/
-  main.rs           entry point, window setup, --install handler
-  install.rs        portable install + Desktop shortcut
-  app.rs            application state, screens
-  api/              SoundCloud API client, OAuth session, models, endpoints
-  audio/            HLS downloader, segment cache, symphonia decode, cpal output, queue
-  net/              DoH resolver, HTTP client with proxy support
-  ui/               egui shell, theme (Onest), sidebar, player bar, views
-    views/          feed, home, search, likes, playlists, profile, settings, connect
-  browser_cookies.rs cookie string parsing helpers
-  config.rs         settings, portable/AppData path discovery
-  i18n.rs           English/Russian strings, Auto mode by system language
-  secrets.rs        Windows Credential Manager storage
+  main.rs           точка входа, настройка окна, обработчик --install
+  install.rs        портальная установка + ярлык на рабочем столе
+  app.rs            состояние приложения, экраны
+  api/              клиент API SoundCloud, OAuth-сессия, модели, эндпоинты
+  audio/            HLS-загрузчик, кэш сегментов, декодер symphonia, вывод cpal, очередь
+  net/              DoH-резолвер, HTTP-клиент с поддержкой прокси
+  ui/               оболочка egui, тема (Onest), сайдбар, плеер, экраны
+    views/          лента, главная, поиск, лайки, плейлисты, профиль, настройки, подключение
+  browser_cookies.rs разбор строк cookies
+  config.rs         настройки, пути portable/AppData
+  i18n.rs           строки на русском и английском, режим Авто по языку системы
+  secrets.rs        хранение в Windows Credential Manager
   discord.rs        Discord Rich Presence
-  win/              frameless window, DWM hairline removal, hotkeys
+  win/              безрамочное окно, снятие волосяной рамки DWM, хоткеи
 ```
 
-Data flow: UI sends commands to a Tokio runtime; the API client resolves stream URLs
-(unauthenticated fallback for anonymous playback), the audio thread downloads HLS
-segments, decodes with symphonia and feeds cpal. The spectrum taps the same sample
-buffer that goes to the speakers, so the bars match what you hear.
+Поток данных: интерфейс отправляет команды в рантайм Tokio; клиент API получает
+ссылки на потоки (с анонимным запасным вариантом), аудиопоток скачивает
+HLS-сегменты, декодирует через symphonia и отдаёт в cpal. Спектр снимает тот же
+буфер сэмплов, что идёт в колонки, поэтому полосы совпадают с тем, что слышно.
 
-## Limitations
+## Ограничения
 
-- Windows only: Windows 10/11 x64, see [System requirements](#system-requirements).
-- Unofficial client; not affiliated with SoundCloud. Use it with your own account and
-  respect SoundCloud's terms.
-- The web session tokens are short-lived by design; the app refreshes them automatically,
-  but if SoundCloud revokes the session you will need to paste fresh tokens.
-- Browser-based sign-in flows (Google/Facebook/Apple) are not implemented — the app links
-  out to SoundCloud and accepts the resulting token pair.
-- The project targets the public SoundCloud API behavior at the time of writing; endpoints
-  may change without notice.
+- Только Windows: Windows 10/11 x64, см. [системные требования](#системные-требования).
+- Неофициальный клиент; не связан с SoundCloud. Используйте его со своим
+  аккаунтом и соблюдайте условия SoundCloud.
+- Веб-сессии SoundCloud живут недолго; приложение продлевает их автоматически,
+  но если SoundCloud отзовёт сессию, понадобится вставить свежие токены.
+- Вход через браузерные кнопки (Google/Facebook/Apple) не реализован — приложение
+  открывает страницу SoundCloud и принимает получившуюся пару токенов.
+- Проект рассчитан на текущее поведение публичного API SoundCloud; эндпоинты
+  могут меняться без предупреждения.
 
-## License
+## Лицензия
 
-MIT — see [LICENSE](LICENSE).
+MIT — см. [LICENSE](LICENSE).

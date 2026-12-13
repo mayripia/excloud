@@ -10,7 +10,7 @@ use crate::ui::widgets::{self, PLAYLIST_ROW_HEIGHT, TRACK_ROW_HEIGHT, USER_ROW_H
 impl App {
     pub(crate) fn view_profile(&mut self, ui: &mut egui::Ui) {
         let Some(user_id) = self.profile.as_ref().map(|profile| profile.user_id) else {
-            ui.label(RichText::new(t("No profile selected", "Профиль не выбран")).color(theme::MUTED));
+            ui.label(RichText::new(t("No profile selected", "Профиль не выбран")).color(theme::muted()));
             return;
         };
         let (user, loading_user, error, follow_busy, following, tab) = {
@@ -45,7 +45,7 @@ impl App {
                             self,
                             &user.username,
                             24.0,
-                            theme::TEXT,
+                            theme::text(),
                             true,
                             true,
                         );
@@ -54,7 +54,7 @@ impl App {
                         } else {
                             format!("@{}", user.permalink)
                         };
-                        ui.label(RichText::new(handle).color(theme::MUTED).size(14.0));
+                        ui.label(RichText::new(handle).color(theme::muted()).size(14.0));
                         ui.label(
                             RichText::new(crate::trf!(
                                 "{} followers · {} followings · {} tracks · {} playlists",
@@ -64,7 +64,7 @@ impl App {
                                 user.track_count,
                                 user.playlist_count
                             ))
-                            .color(theme::MUTED)
+                            .color(theme::muted())
                             .small(),
                         );
                     }
@@ -78,17 +78,22 @@ impl App {
                     }
                 }
                 if let Some(err) = &error {
-                    ui.colored_label(theme::ERROR, err);
+                    ui.colored_label(theme::error(), err);
                 }
                 if !is_me && self.session.is_logged_in() {
                     ui.add_space(4.0);
-                    let label = if following.unwrap_or(false) {
+                    // The button stays disabled until the followings list
+                    // arrives, so a stale "Follow" can't fire a duplicate.
+                    let label = if follow_busy {
+                        t("Working…", "Подождите…")
+                    } else if following.unwrap_or(false) {
                         t("Unfollow", "Отписаться")
                     } else {
                         t("Follow", "Подписаться")
                     };
+                    let enabled = !follow_busy && following.is_some();
                     if ui
-                        .add_enabled(!follow_busy, egui::Button::new(label))
+                        .add_enabled(enabled, egui::Button::new(label))
                         .clicked()
                     {
                         self.toggle_follow();
@@ -190,7 +195,7 @@ impl App {
         }
 
         if let Some(err) = &error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if !started {
             self.load_profile_tab_next(tab);
@@ -206,7 +211,7 @@ impl App {
                     ProfileTab::Reposts => t("No reposts yet", "Репостов пока нет"),
                     _ => t("No tracks yet", "Треков пока нет"),
                 };
-                ui.label(RichText::new(message).color(theme::MUTED));
+                ui.label(RichText::new(message).color(theme::muted()));
             }
             return;
         }
@@ -243,7 +248,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -262,7 +267,7 @@ impl App {
             )
         };
         if let Some(err) = &error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if !started {
             self.load_profile_tab_next(ProfileTab::Playlists);
@@ -271,7 +276,7 @@ impl App {
             if loading {
                 ui.spinner();
             } else if started && error.is_none() {
-                ui.label(RichText::new(t("No playlists yet", "Плейлистов пока нет")).color(theme::MUTED));
+                ui.label(RichText::new(t("No playlists yet", "Плейлистов пока нет")).color(theme::muted()));
             }
             return;
         }
@@ -301,7 +306,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -320,7 +325,7 @@ impl App {
             )
         };
         if let Some(err) = &error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if !started {
             self.load_profile_tab_next(ProfileTab::Followings);
@@ -329,7 +334,7 @@ impl App {
             if loading {
                 ui.spinner();
             } else if started && error.is_none() {
-                ui.label(RichText::new(t("Not following anyone yet", "Подписок пока нет")).color(theme::MUTED));
+                ui.label(RichText::new(t("Not following anyone yet", "Подписок пока нет")).color(theme::muted()));
             }
             return;
         }
@@ -359,7 +364,7 @@ impl App {
         if loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }

@@ -376,8 +376,8 @@ fn paint_shell(ui: &egui::Ui) {
     painter.rect(
         rect.shrink(0.5),
         egui::CornerRadius::same(22),
-        theme::SIDEBAR,
-        egui::Stroke::new(1.0, theme::BORDER),
+        theme::sidebar(),
+        egui::Stroke::new(1.0, theme::border()),
         egui::StrokeKind::Inside,
     );
     let grad = egui::Rect::from_min_max(
@@ -392,7 +392,7 @@ fn paint_shell(ui: &egui::Ui) {
             sw: 0,
             se: 0,
         },
-        theme::SURFACE,
+        theme::surface(),
     );
 }
 
@@ -404,14 +404,14 @@ fn shell_header(ui: &mut egui::Ui, subtitle: &str) -> bool {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.label(RichText::new("ex").color(theme::ACCENT).strong().size(20.0));
-                ui.label(RichText::new("/cloud").color(theme::TEXT).strong().size(20.0));
+                ui.label(RichText::new("/cloud").color(theme::text()).strong().size(20.0));
             });
-            ui.label(RichText::new(subtitle).color(theme::MUTED).size(12.5));
+            ui.label(RichText::new(subtitle).color(theme::muted()).size(12.5));
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("✕").size(15.0).color(theme::MUTED))
+                    egui::Button::new(RichText::new("✕").size(15.0).color(theme::muted()))
                         .fill(egui::Color32::TRANSPARENT)
                         .stroke(egui::Stroke::NONE)
                         .corner_radius(egui::CornerRadius::same(9))
@@ -523,15 +523,15 @@ impl SetupApp {
         };
         ui.label(RichText::new(heading).strong().size(23.0));
         ui.add_space(3.0);
-        ui.label(RichText::new(blurb).color(theme::MUTED).size(13.0));
+        ui.label(RichText::new(blurb).color(theme::muted()).size(13.0));
 
         ui.add_space(16.0);
-        ui.label(RichText::new(t("Install location", "Папка установки")).color(theme::MUTED).size(12.0));
+        ui.label(RichText::new(t("Install location", "Папка установки")).color(theme::muted()).size(12.0));
         ui.add_space(4.0);
         egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(10))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .inner_margin(egui::Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -539,7 +539,7 @@ impl SetupApp {
                     Ok(dir) => dir.display().to_string(),
                     Err(err) => err.clone(),
                 };
-                ui.label(RichText::new(text).size(12.0).color(theme::TEXT));
+                ui.label(RichText::new(text).size(12.0).color(theme::text()));
             });
 
         ui.add_space(12.0);
@@ -557,7 +557,7 @@ impl SetupApp {
                 "· uninstall.exe в папке и запись в «Установленных приложениях» Windows",
             ),
         ] {
-            ui.label(RichText::new(line).color(theme::MUTED).size(12.5));
+            ui.label(RichText::new(line).color(theme::muted()).size(12.5));
         }
 
         ui.add_space(18.0);
@@ -585,9 +585,9 @@ impl SetupApp {
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Cancel", "Отмена")).size(13.0).color(theme::TEXT))
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    egui::Button::new(RichText::new(t("Cancel", "Отмена")).size(13.0).color(theme::text()))
+                        .fill(theme::panel())
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .min_size(egui::vec2(96.0, 34.0)),
                 )
@@ -613,7 +613,7 @@ impl SetupApp {
                 "Copying the app and preparing the portable folder.",
                 "Копируем приложение и готовим портативную папку.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .size(13.0),
         );
         ui.add_space(18.0);
@@ -634,16 +634,16 @@ impl SetupApp {
                 "ex/cloud установлен. Ярлык «excloud» уже на рабочем столе.",
             )
         };
-        ui.label(RichText::new(blurb).color(theme::MUTED).size(13.0));
+        ui.label(RichText::new(blurb).color(theme::muted()).size(13.0));
         ui.add_space(12.0);
         egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(10))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .inner_margin(egui::Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(dir.display().to_string()).size(12.0).color(theme::TEXT));
+                ui.label(RichText::new(dir.display().to_string()).size(12.0).color(theme::text()));
             });
 
         ui.add_space(18.0);
@@ -670,9 +670,9 @@ impl SetupApp {
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::TEXT))
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::text()))
+                        .fill(theme::panel())
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .min_size(egui::vec2(96.0, 34.0)),
                 )
@@ -689,10 +689,10 @@ impl SetupApp {
             RichText::new(t("Installation failed", "Не удалось установить"))
                 .strong()
                 .size(21.0)
-                .color(theme::ERROR),
+                .color(theme::error()),
         );
         ui.add_space(6.0);
-        ui.label(RichText::new(err).color(theme::MUTED).size(12.5));
+        ui.label(RichText::new(err).color(theme::muted()).size(12.5));
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             if ui
@@ -715,9 +715,9 @@ impl SetupApp {
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::TEXT))
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::text()))
+                        .fill(theme::panel())
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .min_size(egui::vec2(96.0, 34.0)),
                 )
@@ -869,13 +869,13 @@ impl UninstallApp {
 
     fn path_box(ui: &mut egui::Ui, path: &Path) {
         egui::Frame::NONE
-            .fill(theme::PANEL)
+            .fill(theme::panel())
             .corner_radius(egui::CornerRadius::same(10))
-            .stroke(egui::Stroke::new(1.0, theme::BORDER))
+            .stroke(egui::Stroke::new(1.0, theme::border()))
             .inner_margin(egui::Margin::symmetric(12, 9))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new(path.display().to_string()).size(12.0).color(theme::TEXT));
+                ui.label(RichText::new(path.display().to_string()).size(12.0).color(theme::text()));
             });
     }
 
@@ -891,12 +891,12 @@ impl UninstallApp {
                 "The app, its cache and shortcuts will be removed from this PC. Settings stay in the config folder.",
                 "Приложение, кеш и ярлыки будут удалены с этого компьютера. Настройки останутся в папке config.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .size(13.0),
         );
 
         ui.add_space(16.0);
-        ui.label(RichText::new(t("Install folder", "Папка установки")).color(theme::MUTED).size(12.0));
+        ui.label(RichText::new(t("Install folder", "Папка установки")).color(theme::muted()).size(12.0));
         ui.add_space(4.0);
         Self::path_box(ui, &self.dir);
 
@@ -915,7 +915,7 @@ impl UninstallApp {
                 "· Сохраняются: конфиг с настройками и сессией аккаунта",
             ),
         ] {
-            ui.label(RichText::new(line).color(theme::MUTED).size(12.5));
+            ui.label(RichText::new(line).color(theme::muted()).size(12.5));
         }
 
         ui.add_space(18.0);
@@ -928,7 +928,7 @@ impl UninstallApp {
                             .strong()
                             .size(13.5),
                     )
-                    .fill(theme::ERROR)
+                    .fill(theme::error())
                     .stroke(egui::Stroke::NONE)
                     .corner_radius(egui::CornerRadius::same(10))
                     .min_size(egui::vec2(132.0, 34.0)),
@@ -941,9 +941,9 @@ impl UninstallApp {
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Cancel", "Отмена")).size(13.0).color(theme::TEXT))
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    egui::Button::new(RichText::new(t("Cancel", "Отмена")).size(13.0).color(theme::text()))
+                        .fill(theme::panel())
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .min_size(egui::vec2(96.0, 34.0)),
                 )
@@ -964,7 +964,7 @@ impl UninstallApp {
                 "Deleting the executable, cache and shortcuts.",
                 "Удаляем приложение, кеш и ярлыки.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .size(13.0),
         );
         ui.add_space(18.0);
@@ -983,7 +983,7 @@ impl UninstallApp {
                 "Settings and the account session were kept. Delete the folder by hand if you want them gone too.",
                 "Настройки и сессия аккаунта сохранены. Удалите папку вручную, если они вам больше не нужны.",
             ))
-            .color(theme::MUTED)
+            .color(theme::muted())
             .size(13.0),
         );
         ui.add_space(16.0);
@@ -1015,10 +1015,10 @@ impl UninstallApp {
             RichText::new(t("Could not uninstall", "Не удалось удалить"))
                 .strong()
                 .size(21.0)
-                .color(theme::ERROR),
+                .color(theme::error()),
         );
         ui.add_space(6.0);
-        ui.label(RichText::new(err).color(theme::MUTED).size(12.5));
+        ui.label(RichText::new(err).color(theme::muted()).size(12.5));
         ui.add_space(18.0);
         ui.horizontal(|ui| {
             if ui
@@ -1041,9 +1041,9 @@ impl UninstallApp {
             ui.add_space(4.0);
             if ui
                 .add(
-                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::TEXT))
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    egui::Button::new(RichText::new(t("Close", "Закрыть")).size(13.0).color(theme::text()))
+                        .fill(theme::panel())
+                        .stroke(egui::Stroke::new(1.0, theme::border()))
                         .corner_radius(egui::CornerRadius::same(10))
                         .min_size(egui::vec2(96.0, 34.0)),
                 )

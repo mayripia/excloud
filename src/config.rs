@@ -32,10 +32,20 @@ impl Default for Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
     pub language: Language,
+    pub theme: Theme,
+    pub close_to_tray: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -120,10 +130,31 @@ pub struct ResumeState {
     pub position_ms: u64,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RpcMode {
+    #[default]
+    Artist,
+    Track,
+    Both,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DiscordSettings {
     pub enabled: bool,
+    pub mode: RpcMode,
+    pub website_button: bool,
+}
+
+impl Default for DiscordSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: RpcMode::Artist,
+            website_button: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

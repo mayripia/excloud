@@ -41,9 +41,9 @@ impl App {
             if !self.queue.is_empty() {
                 ui.add_space(8.0);
                 egui::Frame::NONE
-                    .fill(theme::PANEL)
+                    .fill(theme::panel())
                     .corner_radius(egui::CornerRadius::same(10))
-                    .stroke(egui::Stroke::new(1.0, theme::BORDER))
+                    .stroke(egui::Stroke::new(1.0, theme::border()))
                     .inner_margin(egui::Margin::symmetric(10, 4))
                     .show(ui, |ui| {
                         ui.label(
@@ -57,7 +57,7 @@ impl App {
                                     ""
                                 }
                             ))
-                            .color(theme::MUTED)
+                            .color(theme::muted())
                             .size(11.5),
                         );
                     });
@@ -86,14 +86,14 @@ impl App {
             self.load_likes_next();
         }
         if let Some(err) = &self.likes.tracks.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if self.likes.tracks.items.is_empty() {
             if self.likes.tracks.loading {
                 ui.spinner();
             } else if self.likes.tracks.started && self.likes.tracks.error.is_none() {
                 ui.label(
-                    RichText::new(t("No likes yet", "Лайков пока нет")).color(theme::MUTED),
+                    RichText::new(t("No likes yet", "Лайков пока нет")).color(theme::muted()),
                 );
             }
             return;
@@ -120,7 +120,7 @@ impl App {
         if self.likes.tracks.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
@@ -130,7 +130,7 @@ impl App {
             self.load_liked_playlists_next();
         }
         if let Some(err) = &self.likes.playlists.error {
-            ui.colored_label(theme::ERROR, err);
+            ui.colored_label(theme::error(), err);
         }
         if self.likes.playlists.items.is_empty() {
             if self.likes.playlists.loading {
@@ -138,7 +138,7 @@ impl App {
             } else if self.likes.playlists.started && self.likes.playlists.error.is_none() {
                 ui.label(
                     RichText::new(t("No liked playlists", "Нет лайкнутых плейлистов"))
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             }
             return;
@@ -165,7 +165,7 @@ impl App {
         if self.likes.playlists.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::MUTED));
+                ui.label(RichText::new(t("Loading…", "Загружаем…")).color(theme::muted()));
             });
         }
     }
