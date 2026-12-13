@@ -2,7 +2,8 @@
 name = "scplayer"
 version = "2.5.0"
 edition = "2024"
-description = "Native SoundCloud player for Windows"
+description = "Лёгкий нативный клиент SoundCloud для Windows с обходом блокировок"
+license-file = "LICENSE"
 
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"] }
