@@ -124,6 +124,7 @@ impl Shared {
             tracing::warn!("playback error: {message}");
             *self.error.lock().unwrap() = Some(message);
             self.error_gen.store(generation, Ordering::SeqCst);
+            crate::win::native::wake_window();
         }
     }
 
@@ -453,6 +454,9 @@ fn run_decode(shared: Arc<Shared>, generation: u64, path: PathBuf, start_ms: u64
             pipeline.finish(&shared, generation);
             if shared.generation.load(Ordering::SeqCst) == generation {
                 shared.finished_gen.store(generation, Ordering::SeqCst);
+                // Wakes the hidden or unfocused window so the queue advances
+                // even when no frames are being painted.
+                crate::win::native::wake_window();
             }
         }
         Err(err) => {
@@ -508,6 +512,9 @@ fn run_stream(
         pipeline.finish(&shared, generation);
         if shared.generation.load(Ordering::SeqCst) == generation {
             shared.finished_gen.store(generation, Ordering::SeqCst);
+            // Wakes the hidden or unfocused window so the queue advances
+            // even when no frames are being painted.
+            crate::win::native::wake_window();
         }
     }
 }

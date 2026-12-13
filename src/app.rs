@@ -4215,6 +4215,25 @@ impl App {
         self.play_track(track, target);
     }
 
+    /// A minimized or unfocused window gets no redraws on its own, so the
+    /// queue would only advance after alt-tabbing back. While a track is
+    /// active, wake the event loop four times a second; eframe then runs
+    /// `logic` (without painting) and `poll_playback` sees the end of track.
+    fn keep_playback_waking(&self, ctx: &egui::Context) {
+        if self.playing.is_none() {
+            return;
+        }
+        let active = self.engine.as_ref().is_some_and(|engine| {
+            matches!(
+                engine.snapshot().state,
+                PlayState::Playing | PlayState::Buffering
+            )
+        });
+        if active {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
     fn poll_playback(&mut self) {
         let Some(engine) = &self.engine else { return };
         let snap = engine.snapshot();
@@ -4244,6 +4263,7 @@ impl App {
                     self.handled_end = generation;
                     let next = self.queue.advance().cloned();
                     if let Some(track) = next {
+                        tracing::info!(generation, "track ended, advancing the queue");
                         self.play_track(track, 0);
                     }
                 }
@@ -5435,15 +5455,17 @@ impl eframe::App for App {
     /// Runs instead of `ui` while the window is hidden (minimized): eframe
     /// skips painting passes there, so background hotkeys and the events they
     /// trigger (stream URL fetch, end of track) must be drained from here.
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(event) = self.events_rx.try_recv() {
             self.handle_event(event);
         }
         self.apply_hotkeys();
         self.poll_playback();
+        self.keep_playback_waking(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.keep_playback_waking(ui.ctx());
         if !self.window_styled {
             self.window_styled = true;
             #[cfg(target_os = "windows")]
