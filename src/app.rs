@@ -627,6 +627,9 @@ pub struct App {
     pub(crate) seek_drag: Option<f32>,
     pub(crate) handled_end: u64,
     pub(crate) handled_error: u64,
+    /// Consecutive stream-resolution failures; stops a queue walk that keeps
+    /// hitting geo-blocked tracks instead of spinning through repeat cycles.
+    pub(crate) skip_streak: usize,
     pub(crate) hotkey_rx: Option<std::sync::mpsc::Receiver<crate::win::hotkeys::Action>>,
     pub(crate) liked_ids: HashSet<u64>,
     pub(crate) likes_bootstrapped: bool,
@@ -904,6 +907,7 @@ impl App {
             seek_drag: None,
             handled_end: 0,
             handled_error: 0,
+            skip_streak: 0,
             hotkey_rx: Some(hotkey_rx),
             liked_ids: HashSet::new(),
             likes_bootstrapped: false,
@@ -2496,6 +2500,7 @@ impl App {
                 }
                 match result {
                     Ok(url) => {
+                        self.skip_streak = 0;
                         let track_id = track.id;
                         if let Some(engine) = &self.engine {
                             let key = crate::audio::download::cache_key(track.id, "stream");
@@ -2518,8 +2523,26 @@ impl App {
                         self.prefetch_next(track_id);
                     }
                     Err(err) => {
-                        self.playing = None;
-                        self.toast(crate::trf!("Could not get the stream: {err}", "Не удалось получить поток: {err}"), true);
+                        tracing::warn!("stream for {} failed: {err}", track.id);
+                        self.skip_streak = self.skip_streak.saturating_add(1);
+                        let stepped = self.queue.advance().cloned();
+                        let next = if self.skip_streak > self.queue.len().max(1) {
+                            None
+                        } else {
+                            self.take_next_playable(stepped)
+                        };
+                        match next {
+                            Some(next) => {
+                                if self.skip_streak == 1 {
+                                    self.toast(crate::trf!("Skipping unavailable track: {err}", "Пропускаю недоступный трек: {err}"), true);
+                                }
+                                self.play_track(next, 0);
+                            }
+                            None => {
+                                self.playing = None;
+                                self.toast(crate::trf!("Could not get the stream: {err}", "Не удалось получить поток: {err}"), true);
+                            }
+                        }
                     }
                 }
             }
@@ -2720,9 +2743,18 @@ impl App {
                             t("queued", "в очереди")
                         };
                         self.toast(crate::trf!("{total} tracks {verb}", "{total} треков {verb}"), false);
-                        let first = self.queue.start().cloned();
-                        if let Some(track) = first {
-                            self.play_track(track, 0);
+                        let started = self.queue.start().cloned();
+                        let first = self.take_next_playable(started);
+                        match first {
+                            Some(track) => self.play_track(track, 0),
+                            None if self.queue.len() > 0 => self.toast(
+                                t(
+                                    "Every track in the queue is unavailable",
+                                    "Все треки в очереди недоступны",
+                                ),
+                                true,
+                            ),
+                            None => {}
                         }
                     }
                     Err(err) => {
@@ -3851,7 +3883,7 @@ impl App {
             let result = api
                 .stream_playlist_url(track.id)
                 .await
-                .map_err(|err| err.to_string());
+                .map_err(|err| err.user_message());
             let _ = tx.send(UiEvent::PlayUrl {
                 track,
                 start_ms,
@@ -4234,6 +4266,22 @@ impl App {
         }
     }
 
+    /// Walks forward from `next` until a track the API has not marked
+    /// unplayable. Geo-blocked entries would otherwise stop the queue dead;
+    /// the bound keeps repeat-all cycles from spinning forever.
+    fn take_next_playable(&mut self, next: Option<TrackRef>) -> Option<TrackRef> {
+        let limit = self.queue.len().max(1);
+        let mut current = next;
+        for _ in 0..limit {
+            let track = current?;
+            if track.playable {
+                return Some(track);
+            }
+            current = self.queue.advance().cloned();
+        }
+        None
+    }
+
     fn poll_playback(&mut self) {
         let Some(engine) = &self.engine else { return };
         let snap = engine.snapshot();
@@ -4261,7 +4309,8 @@ impl App {
             PlayState::Ended => {
                 if self.handled_end != generation {
                     self.handled_end = generation;
-                    let next = self.queue.advance().cloned();
+                    let stepped = self.queue.advance().cloned();
+                    let next = self.take_next_playable(stepped);
                     if let Some(track) = next {
                         tracing::info!(generation, "track ended, advancing the queue");
                         self.play_track(track, 0);

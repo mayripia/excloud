@@ -51,7 +51,36 @@ impl Api {
         }
 
         if let CollectionSource::Playlist(id) = source {
-            let playlist = self.playlist(*id).await?;
+            let mut playlist = self.playlist(*id).await?;
+            // Playlist payloads embed bare stubs for some tracks (they arrive
+            // with only an id), which would otherwise reach the queue and the
+            // player with empty titles. Pull the full objects before making refs.
+            let stale: Vec<u64> = playlist
+                .tracks
+                .iter()
+                .filter(|track| track.needs_hydration())
+                .map(|track| track.id)
+                .collect();
+            if !stale.is_empty() {
+                let mut fresh = std::collections::HashMap::new();
+                for chunk in stale.chunks(50) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(ApiError::Other("cancelled".into()));
+                    }
+                    match self.tracks_by_ids(chunk).await {
+                        Ok(items) => {
+                            fresh.extend(items.into_iter().map(|track| (track.id, track)));
+                        }
+                        Err(err) => tracing::warn!("playlist hydration failed: {err}"),
+                    }
+                    on_progress(playlist.tracks.len());
+                }
+                for item in playlist.tracks.iter_mut() {
+                    if let Some(track) = fresh.remove(&item.id) {
+                        *item = track;
+                    }
+                }
+            }
             let tracks: Vec<TrackRef> = playlist.tracks.iter().map(|t| t.to_ref()).collect();
             on_progress(tracks.len());
             if playlist.track_count as usize > tracks.len() {
