@@ -1,6 +1,6 @@
 [package]
 name = "scplayer"
-version = "2.5.1"
+version = "2.5.2"
 edition = "2024"
 description = "Лёгкий нативный клиент SoundCloud для Windows с обходом блокировок"
 license-file = "LICENSE"
