@@ -1741,6 +1741,7 @@ impl App {
             .artwork_url
             .as_ref()
             .map(|url| url.replace("t200x200", "t500x500"));
+        tracing::info!("discord presence: {} - {}", np.track.title, np.track.artist);
         self.discord.send(Update::Show {
             client_id,
             title: discord_text(&np.track.title),
@@ -5501,15 +5502,19 @@ impl eframe::App for App {
         }
     }
 
-    /// Runs instead of `ui` while the window is hidden (minimized): eframe
-    /// skips painting passes there, so background hotkeys and the events they
-    /// trigger (stream URL fetch, end of track) must be drained from here.
+    /// Runs instead of `ui` while the window is hidden (minimized) or fully
+    /// covered by other windows: eframe skips painting passes there, so
+    /// background hotkeys and the events they trigger (stream URL fetch,
+    /// end of track, Discord presence) must be drained from here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(event) = self.events_rx.try_recv() {
             self.handle_event(event);
         }
         self.apply_hotkeys();
         self.poll_playback();
+        // eframe runs no `ui` pass while the window is occluded or minimized,
+        // so presence has to follow the playback state from here as well.
+        self.update_discord();
         self.keep_playback_waking(ctx);
     }
 
