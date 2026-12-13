@@ -44,7 +44,7 @@
 <th align="center">Поиск и воспроизведение</th>
 </tr>
 <tr>
-<td><img src="docs/login.png" width="470" alt="Окно подключения к SoundCloud"></td>
+<td><img src="docs/login.png" width="465" alt="Окно подключения к SoundCloud"></td>
 <td><img src="docs/search-playing.png" width="450" alt="Результаты поиска с играющим треком"></td>
 </tr>
 </table>
